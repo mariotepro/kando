@@ -1,13 +1,28 @@
 import SwiftUI
-import UniformTypeIdentifiers
+
+/// The card being carried by a long-press drag. It lives above the pages, so flipping columns
+/// under the finger cannot tear it down.
+@Observable final class DragState {
+    var card: Card?
+    var location = CGPoint.zero
+}
 
 struct BoardScreen: View {
     @Environment(Store.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @State private var columnID: Int?
     @State private var editing: Card?
-    @State private var dropTarget: Int?
-    @State private var dragEdge = 0
+    @State private var drag = DragState()
+    @State private var boardFrame = CGRect.zero
+
+    private static let edgeWidth: CGFloat = 56
+
+    /// -1 / 1 while the carried card is held near the left / right edge, else 0.
+    private var edgeZone: Int {
+        guard drag.card != nil else { return 0 }
+        let x = drag.location.x - boardFrame.minX
+        return x < Self.edgeWidth ? -1 : (x > boardFrame.width - Self.edgeWidth ? 1 : 0)
+    }
 
     var body: some View {
         NavigationStack {
@@ -15,32 +30,28 @@ struct BoardScreen: View {
                 if let snapshot = store.snapshot {
                     VStack(spacing: 0) {
                         columnBar(snapshot.columns)
-                        GeometryReader { geometry in
-                            TabView(selection: $columnID) {
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 0) {
                                 ForEach(snapshot.columns) { column in
-                                    ColumnView(column: column, editing: $editing).tag(Optional(column.id))
+                                    ColumnView(column: column, editing: $editing, onDrop: drop)
+                                        .containerRelativeFrame(.horizontal)
+                                        .id(column.id)
                                 }
                             }
-                            .tabViewStyle(.page(indexDisplayMode: .never))
-                            // Holding a card near a side flips pages; dropping anywhere files it in the visible column.
-                            .onDrop(of: [.plainText], delegate: ColumnDropDelegate(
-                                width: geometry.size.width, edge: $dragEdge,
-                                drop: { id in if let columnID { Task { await store.moveTask(id: id, to: columnID) } } }))
-                            .overlay(alignment: dragEdge < 0 ? .leading : .trailing) {
-                                if dragEdge != 0 {
-                                    LinearGradient(colors: [Color(hex: "#cba6f7").opacity(0.35), .clear],
-                                                   startPoint: dragEdge < 0 ? .leading : .trailing,
-                                                   endPoint: dragEdge < 0 ? .trailing : .leading)
-                                        .frame(width: ColumnDropDelegate.edgeWidth)
-                                        .allowsHitTesting(false)
-                                }
-                            }
+                            .scrollTargetLayout()
                         }
+                        .scrollIndicators(.hidden)
+                        .scrollTargetBehavior(.paging)
+                        .scrollPosition(id: $columnID)
+                        .scrollDisabled(drag.card != nil)
                     }
                 } else {
                     ProgressView()
                 }
             }
+            .environment(drag)
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { boardFrame = $0 }
+            .overlay { ghost }
             .navigationTitle(store.snapshot?.board.name ?? "Kando")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -60,19 +71,19 @@ struct BoardScreen: View {
             }
         }
         .task(id: store.boardID) { await store.reload() }
-        .task(id: dragEdge) {
+        .task(id: edgeZone) {
             // Cancelled and restarted whenever the finger enters or leaves an edge zone.
-            while dragEdge != 0 {
+            while edgeZone != 0 {
                 try? await Task.sleep(for: .milliseconds(700))
                 guard !Task.isCancelled else { return }
-                stepColumn(dragEdge)
+                stepColumn(edgeZone)
             }
         }
         .task {
             // Pick up changes made from the web (or another device) every few seconds.
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
-                if scenePhase == .active && editing == nil { await store.reload(quiet: true) }
+                if scenePhase == .active && editing == nil && drag.card == nil { await store.reload(quiet: true) }
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -87,6 +98,27 @@ struct BoardScreen: View {
         }
     }
 
+    /// Releasing a carried card files it in the column on show (top of the column).
+    private func drop(_ card: Card) {
+        guard let columnID else { return }
+        Task { await store.moveTask(id: card.id, to: columnID) }
+    }
+
+    private var ghost: some View {
+        GeometryReader { geometry in
+            if let card = drag.card {
+                Text(card.title)
+                    .padding(12)
+                    .frame(maxWidth: 260, alignment: .leading)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .shadow(radius: 8)
+                    .position(x: drag.location.x - geometry.frame(in: .global).minX,
+                              y: drag.location.y - geometry.frame(in: .global).minY - 40)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
     private func stepColumn(_ direction: Int) {
         let ids = store.snapshot?.columns.map(\.id) ?? []
         guard let current = ids.firstIndex(where: { $0 == columnID }) else { return }
@@ -94,27 +126,17 @@ struct BoardScreen: View {
         if ids.indices.contains(next) { withAnimation { columnID = ids[next] } }
     }
 
-    /// Dropping a card on a column's tab moves it there (top of the column).
     /// The tabs sit still when they fit, and scroll only on boards with many columns.
     private func columnBar(_ columns: [BoardColumn]) -> some View {
         let tabs = HStack {
             ForEach(columns) { column in
-                let highlighted = dropTarget == column.id || column.id == columnID
                 Button("\(column.name) \(column.tasks.count)") {
                     withAnimation { columnID = column.id }
                 }
                 .font(.footnote)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .tint(highlighted ? Color(hex: "#cba6f7") : .gray)
-                .scaleEffect(dropTarget == column.id ? 1.08 : 1)
-                .dropDestination(for: String.self) { ids, _ in
-                    guard let id = ids.first.flatMap(Int.init) else { return false }
-                    Task { await store.moveTask(id: id, to: column.id) }
-                    return true
-                } isTargeted: { targeted in
-                    if targeted { dropTarget = column.id } else if dropTarget == column.id { dropTarget = nil }
-                }
+                .tint(column.id == columnID ? Color(hex: "#cba6f7") : .gray)
             }
         }
         .padding(.horizontal)
@@ -128,8 +150,10 @@ struct BoardScreen: View {
 
 struct ColumnView: View {
     @Environment(Store.self) private var store
+    @Environment(DragState.self) private var drag
     let column: BoardColumn
     @Binding var editing: Card?
+    let onDrop: (Card) -> Void
 
     @State private var title = ""
     @State private var labelID: Int?
@@ -143,6 +167,7 @@ struct ColumnView: View {
                 row(card)
             }
         }
+        .scrollDisabled(drag.card != nil)
         .safeAreaInset(edge: .bottom) { quickAdd }
         .refreshable { await store.reload() }
         .alert("Nueva subtarea", isPresented: Binding(get: { parent != nil }, set: { if !$0 { parent = nil } }),
@@ -222,7 +247,8 @@ struct ColumnView: View {
             .buttonStyle(.plain)
         }
         .padding(.leading, card.parentTaskId == nil ? 0 : 24)
-        .draggable(String(card.id))
+        .opacity(drag.card?.id == card.id ? 0.3 : 1)
+        .simultaneousGesture(carry(card), including: card.parentTaskId == nil ? .all : .none)
         .swipeActions {
             Button("Eliminar", systemImage: "trash") { doomed = card }.tint(.red)
         }
@@ -231,17 +257,22 @@ struct ColumnView: View {
                 Button("Subtarea", systemImage: "plus") { subtaskTitle = ""; parent = card }.tint(.teal)
             }
         }
-        .contextMenu {
-            Menu("Mover a", systemImage: "arrow.right") {
-                ForEach(store.snapshot?.columns.filter { $0.id != column.id } ?? []) { target in
-                    Button(target.name) { Task { await store.move(card, to: target.id) } }
-                }
+    }
+
+    /// Long-press, then drag: the card follows the finger; letting go files it in the column on show.
+    private func carry(_ card: Card) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.35)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+            .onChanged { value in
+                guard case .second(true, let move?) = value else { return }
+                if drag.card == nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+                drag.card = card
+                drag.location = move.location
             }
-            if card.parentTaskId == nil {
-                Button("Añadir subtarea", systemImage: "plus") { subtaskTitle = ""; parent = card }
+            .onEnded { _ in
+                if let carried = drag.card { onDrop(carried) }
+                drag.card = nil
             }
-            Button("Eliminar", systemImage: "trash", role: .destructive) { doomed = card }
-        }
     }
 }
 
@@ -255,37 +286,5 @@ struct Chip: View {
             .padding(.vertical, 2)
             .foregroundStyle(Color(hex: label.color))
             .background(Color(hex: label.color).opacity(0.18), in: Capsule())
-    }
-}
-
-struct ColumnDropDelegate: DropDelegate {
-    static let edgeWidth: CGFloat = 56
-
-    let width: CGFloat
-    @Binding var edge: Int
-    let drop: (Int) -> Void
-
-    func dropEntered(info: DropInfo) { edge = zone(info.location.x) }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        let zone = zone(info.location.x)
-        if zone != edge { edge = zone }
-        return DropProposal(operation: .copy)
-    }
-
-    func dropExited(info: DropInfo) { edge = 0 }
-
-    func performDrop(info: DropInfo) -> Bool {
-        edge = 0
-        guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
-        _ = provider.loadObject(ofClass: NSString.self) { object, _ in
-            guard let id = (object as? String).flatMap(Int.init) else { return }
-            DispatchQueue.main.async { drop(id) }
-        }
-        return true
-    }
-
-    private func zone(_ x: CGFloat) -> Int {
-        x < Self.edgeWidth ? -1 : (x > width - Self.edgeWidth ? 1 : 0)
     }
 }
