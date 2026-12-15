@@ -215,6 +215,24 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
 - Misma UX que la página standalone (`/labels`): edición inline, color picker, nueva etiqueta
 - Sin recarga de página; actualiza `window.KANDO.labels` en memoria tras cada cambio
 
+### Documentación de la API (API First)
+
+- Toda la app aspira a ser **API first**: cualquier funcionalidad nueva se expone primero como endpoint JSON bajo `/api/**`, y la UI Thymeleaf lo consume
+- **Documentación automática vía Swagger UI** (springdoc-openapi): navegable en `/api-docs/ui`, spec cruda en `/api-docs`. Solo documenta `/api/**` (`springdoc.pathsToMatch`), no las páginas Thymeleaf
+- Los endpoints se agrupan por dominio con `@Tag`/`@Operation(tags=...)` (Boards, Columns, Tasks, Labels, Profile) — inspirado en el explorador de Web API de SonarQube, con el resumen de cada operación visible sin desplegarla
+- **Acceso desde el dropdown de perfil**: opción "API" (junto a "Editar columnas"), abre `/api-docs/ui` en pestaña nueva. Requiere sesión iniciada, como el resto de la app
+- **Regla para nuevas funcionalidades**: todo endpoint nuevo o modificado bajo `/api/**` debe llevar `@Operation(summary = "...")` (y `tags = "..."` si el controlador mezcla varios recursos, como `BoardController`); no se documenta en un fichero aparte — la spec se genera del código en cada arranque
+
+### App iOS
+
+- App nativa SwiftUI en `ios/`, contra el servidor Kando. Se entra con la dirección del servidor, usuario y contraseña (HTTP Basic sobre `/api/**`; la contraseña se guarda en el llavero). Fuera de la red local el servidor necesita HTTPS
+- Tableros (selector), columnas en páginas deslizables, arranque en `Hoy` si tiene tareas
+- Tareas: alta rápida con `#etiqueta` o selector, edición (título, notas, fecha límite, etiqueta, columna), "Mover a", borrar con confirmación
+- Subtareas: crear (swipe o menú de la tarjeta) y marcar como hechas
+- Se refresca al volver a primer plano y tirando hacia abajo
+- Solo en la web: gestión de tableros, columnas y etiquetas, historial, perfil, exportación, ordenar, reordenar arrastrando y colapso de tareas antiguas hechas
+- Con firma gratuita de Apple la app caduca a los 7 días y hay que reinstalarla desde Xcode
+
 ### Autenticación
 
 - Login con usuario/contraseña (Spring Security)
@@ -257,6 +275,7 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
 - `ColumnHistoryService`: persistencia y lectura del historial de columnas por tarea
 - `LabelService`: CRUD de etiquetas con fuzzy matching (Levenshtein)
 - `GlobalModelAdvice`: inyecta `appVersion` y `appBuildTime` en todos los modelos (vía `BuildProperties`, opcional)
+- `OpenApiConfig`: metadatos (título, versión) de la spec OpenAPI servida por springdoc en `/api-docs` y `/api-docs/ui`
 - `BoardController`: endpoints REST bajo `/api/**`
 - `LabelController`: endpoints REST para etiquetas
 - `ProfileController`: perfil de usuario y validaciones de login/nombre visible

@@ -46,6 +46,14 @@ resources/       Copias de referencia de los SQL de migración
 - Sin comentarios obvios; solo los que explican decisiones no evidentes.
 - **Nunca usar diálogos nativos del navegador** (`confirm()`, `alert()`, `prompt()`). Toda confirmación, entrada de texto o aviso usa un modal propio de Kando con el mismo estilo del resto de la app. Para confirmar una acción destructiva, usa `showConfirmModal(title, message)` (board.js) — no añadas otro `confirm()`. Para pedir un nombre/texto corto, usa `showInputModal(title, defaultValue)`, ya existente.
 
+## API First
+
+- La app es API first: la funcionalidad se expone como JSON bajo `/api/**` y la UI Thymeleaf lo consume, no al revés.
+- Documentación autogenerada por **springdoc-openapi**: Swagger UI en `/api-docs/ui`, spec en `/api-docs`. `springdoc.pathsToMatch=/api/**` en `application.properties` evita documentar las páginas Thymeleaf.
+- **Todo endpoint nuevo o modificado bajo `/api/**` lleva `@Operation(summary = "...")`** (import `io.swagger.v3.oas.annotations.Operation`). Si el controlador mezcla varios recursos (como `BoardController`: boards/columns/tasks), añade también `tags = "..."` en el `@Operation` para agruparlo; si el controlador es de un solo recurso, un `@Tag` a nivel de clase basta (ver `LabelController`, `ProfileController`).
+- No hay fichero de documentación aparte que mantener: la spec sale del código en cada arranque.
+- Acceso desde la UI: opción "API" en el dropdown de perfil (`/api-docs/ui` en pestaña nueva).
+
 ## Migraciones de BD
 Cada cambio de esquema → nuevo archivo `VN__descripcion.sql` en `src/main/resources/db/migration/`.
 También añadir copia en `resources/` para referencia.

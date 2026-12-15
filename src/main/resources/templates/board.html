@@ -133,6 +133,7 @@
                 <button class="profile-dropdown-item" type="button" onclick="openLabelsModal(); closeProfileDropdown()">Etiquetas</button>
                 <a th:href="@{/export/md(boardId=${activeBoard.id})}" class="profile-dropdown-item">Exportar MD</a>
                 <button class="profile-dropdown-item" type="button" id="btnEditMode" onclick="toggleEditMode(); closeProfileDropdown()">Editar columnas</button>
+                <a th:href="@{/api-docs/ui}" target="_blank" rel="noopener" class="profile-dropdown-item">API</a>
                 <div class="profile-dropdown-divider"></div>
                 <button class="profile-dropdown-item" type="button" onclick="openVersionModal(); closeProfileDropdown()">Acerca de</button>
                 <form th:action="@{/logout}" method="post">

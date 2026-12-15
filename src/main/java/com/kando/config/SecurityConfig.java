@@ -9,12 +9,14 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
+import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.authentication.SavedRequestAwareAuthenticationSuccessHandler;
 
 import java.io.IOException;
@@ -33,6 +35,10 @@ public class SecurityConfig {
                 .requestMatchers("/setup/**", "/error", "/css/**", "/js/**", "/img/**", "/favicon.ico", "/favicon.svg").permitAll()
                 .anyRequest().authenticated()
             )
+            // Native clients authenticate each API call with HTTP Basic.
+            .httpBasic(Customizer.withDefaults())
+            // Basic adds its own entry point; keep browsers going to the login page as before.
+            .exceptionHandling(e -> e.authenticationEntryPoint(new LoginUrlAuthenticationEntryPoint("/login")))
             .formLogin(form -> form
                 .loginPage("/login")
                 .successHandler(loginSuccessHandler())

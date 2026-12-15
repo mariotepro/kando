@@ -6,6 +6,8 @@ import com.kando.model.Label;
 import com.kando.service.BoardService;
 import com.kando.service.LabelService;
 import com.kando.service.UserService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -17,6 +19,7 @@ import java.util.Map;
 
 @Controller
 @RequiredArgsConstructor
+@Tag(name = "Labels")
 public class LabelController {
 
     private final LabelService labelService;
@@ -34,6 +37,7 @@ public class LabelController {
         return "labels";
     }
 
+    @Operation(summary = "Creates a new label on a board")
     @PostMapping("/api/labels")
     @ResponseBody
     public ResponseEntity<Label> create(@RequestBody Map<String, Object> body, Authentication authentication) {
@@ -43,6 +47,7 @@ public class LabelController {
         return ResponseEntity.ok(labelService.create(board, (String) body.get("name"), (String) body.get("color")));
     }
 
+    @Operation(summary = "Renames a label or changes its color")
     @PutMapping("/api/labels/{id}")
     @ResponseBody
     public ResponseEntity<Label> update(@PathVariable Long id,
@@ -52,6 +57,7 @@ public class LabelController {
         return ResponseEntity.ok(labelService.update(id, user, body.get("name"), body.get("color")));
     }
 
+    @Operation(summary = "Deletes a label")
     @DeleteMapping("/api/labels/{id}")
     @ResponseBody
     public ResponseEntity<Void> delete(@PathVariable Long id, Authentication authentication) {
@@ -60,6 +66,7 @@ public class LabelController {
         return ResponseEntity.noContent().build();
     }
 
+    @Operation(summary = "Finds the closest matching label by name (fuzzy match) for quick-add suggestions")
     @GetMapping("/api/labels/suggest")
     @ResponseBody
     public ResponseEntity<Label> suggest(@RequestParam String q, @RequestParam Long boardId,

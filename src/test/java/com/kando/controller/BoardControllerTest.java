@@ -3,6 +3,7 @@ package com.kando.controller;
 import com.kando.model.Board;
 import com.kando.model.BoardColumn;
 import com.kando.model.KandoUser;
+import com.kando.model.Label;
 import com.kando.model.Task;
 import com.kando.service.BoardService;
 import com.kando.service.LabelService;
@@ -20,6 +21,7 @@ import java.util.Set;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -111,6 +113,53 @@ class BoardControllerTest extends BaseControllerTest {
     }
 
     // ── Boards API ────────────────────────────────────────────────────────────
+
+    @Test
+    void listBoards_returnsOwnBoards() throws Exception {
+        mockMvc.perform(get("/api/boards").with(authenticatedUser()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].name").value("Mi tablero"));
+
+        verify(boardService).resolveActiveBoard(mockUser, null);
+    }
+
+    @Test
+    void getBoard_returnsColumnsTasksAndLabels() throws Exception {
+        col.setTasks(List.of(task));
+        Label label = new Label();
+        label.setName("casa");
+        when(boardService.requireOwnedBoard(1L, mockUser)).thenReturn(activeBoard);
+        when(boardService.findAllColumns(1L)).thenReturn(List.of(col));
+        when(labelService.findAll(1L)).thenReturn(List.of(label));
+
+        mockMvc.perform(get("/api/boards/1").with(authenticatedUser()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.board.id").value(1))
+            .andExpect(jsonPath("$.columns[0].name").value("Hoy"))
+            .andExpect(jsonPath("$.columns[0].tasks[0].title").value("Mi tarea"))
+            .andExpect(jsonPath("$.labels[0].name").value("casa"));
+    }
+
+    @Test
+    void getBoard_notOwned_returnsBadRequest() throws Exception {
+        when(boardService.requireOwnedBoard(9L, mockUser))
+            .thenThrow(new IllegalArgumentException("Board not found: 9"));
+
+        mockMvc.perform(get("/api/boards/9").with(authenticatedUser()))
+            .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void api_acceptsHttpBasicCredentials() throws Exception {
+        when(userService.loadUserByUsername("mario")).thenReturn(
+            new org.springframework.security.core.userdetails.User("mario",
+                new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode("secret"), List.of()));
+
+        mockMvc.perform(get("/api/boards").with(httpBasic("mario", "secret")))
+            .andExpect(status().isOk());
+        mockMvc.perform(get("/api/boards").with(httpBasic("mario", "wrong")))
+            .andExpect(status().isUnauthorized());
+    }
 
     @Test
     void createBoard_returnsCreatedBoard() throws Exception {
