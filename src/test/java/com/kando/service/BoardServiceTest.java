@@ -456,6 +456,42 @@ class BoardServiceTest {
     }
 
     @Test
+    void createQuick_mentionedLabel_attachesIt() {
+        urgentLabel.setName("Jardín");
+        when(columnRepository.findById(1L)).thenReturn(Optional.of(todayColumn));
+        when(taskRepository.findByColumnIdOrderByPositionAsc(1L)).thenReturn(List.of());
+        when(taskRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(labelService.findAll(BOARD_ID)).thenReturn(List.of(urgentLabel));
+
+        Task task = boardService.createQuick("Regar el JARDIN, hoy", 1L, owner);
+
+        assertThat(task.getTitle()).isEqualTo("Regar el JARDIN, hoy");
+        assertThat(task.getLabels()).containsExactly(urgentLabel);
+    }
+
+    @Test
+    void createQuick_labelInsideAnotherWord_throws() {
+        urgentLabel.setName("damm");
+        when(columnRepository.findById(1L)).thenReturn(Optional.of(todayColumn));
+        when(labelService.findAll(BOARD_ID)).thenReturn(List.of(urgentLabel));
+
+        assertThrows(LabelNotFoundException.class, () -> boardService.createQuick("Revisar dammit", 1L, owner));
+    }
+
+    @Test
+    void createQuick_severalLabelsMentioned_throws() {
+        urgentLabel.setName("damm");
+        Label other = new Label();
+        other.setName("casa");
+        when(columnRepository.findById(1L)).thenReturn(Optional.of(todayColumn));
+        when(labelService.findAll(BOARD_ID)).thenReturn(List.of(urgentLabel, other));
+
+        LabelNotFoundException error = assertThrows(LabelNotFoundException.class,
+            () -> boardService.createQuick("Lo de damm desde casa", 1L, owner));
+        assertThat(error.getMessage()).contains("damm, casa");
+    }
+
+    @Test
     void createQuick_hashtagTooFarFromAnyLabel_throws() {
         when(columnRepository.findById(1L)).thenReturn(Optional.of(todayColumn));
         when(labelService.findByName(BOARD_ID, "zzz")).thenReturn(Optional.empty());

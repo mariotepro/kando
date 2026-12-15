@@ -553,7 +553,7 @@ class BoardIntegrationTest {
         Long columnId = colHoy.getId();
         assertThatThrownBy(() -> boardService.createQuick("Sin etiqueta", columnId, owner))
             .isInstanceOf(com.kando.service.LabelNotFoundException.class)
-            .hasMessageContaining("label is required");
+            .hasMessageContaining("menciona una existente");
     }
 
     @Test

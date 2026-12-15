@@ -56,7 +56,7 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
 
 - **Creación rápida (quick add)**: tarjeta al final de cada columna, placeholder "Nueva tarea"
   - Se activa con Enter
-  - Requiere una `#etiqueta` que resuelva a una etiqueta existente o cercana
+  - Requiere una etiqueta: una `#etiqueta` que resuelva a una existente o cercana o, si no se escribe ningún `#`, el nombre de una etiqueta del tablero mencionado en el texto como palabra completa (sin distinguir mayúsculas ni acentos). Si no se menciona ninguna o se mencionan varias, no se crea y se avisa. La regla vive en `BoardService.resolveMentionedLabel`
   - El título se guarda limpio (sin hashtags)
 - **Una sola etiqueta por tarea**: en la UX actual cada tarea tiene exactamente una etiqueta visible/asignable
 - **Modal completo**: abre al hacer clic en cualquier tarjeta existente o en el botón "Crear" del navbar
@@ -239,7 +239,8 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
   - El movimiento es optimista: la tarjeta aparece en destino al momento y la API se llama después; la recarga posterior la devuelve a su sitio si la petición falla
 - **Acciones deslizando**: deslizar despacio una tarjeta descubre su acción ocupando todo el hueco (como WhatsApp). A la izquierda, Eliminar; a la derecha, en tareas raíz, Hacer subtarea (si está justo debajo de otra con la misma etiqueta y no tiene subtareas) o Nueva subtarea. A media distancia queda abierta, hasta el final se ejecuta, y al cambiar de columna se cierra. Un golpe rápido cambia de columna. Es un `UIPanGestureRecognizer` con prioridad sobre el paginador; no se usan `swipeActions`, que competían con él
 - **Previsualización al arrastrar**: un hueco con borde discontinuo muestra dónde y cómo quedará la tarjeta al soltar, tanto en otra columna como en la suya al reordenar
-- **Crear tareas y subtareas**: la tarjeta aparece al momento y la API se llama después; si la petición falla desaparece y se devuelve el texto. Sin etiqueta no se pinta ni se envía nada; con un `#tag` que no coincide exactamente se espera al servidor, que es quien resuelve erratas
+- **Crear tareas y subtareas**: la tarjeta aparece al momento y la API se llama después; si la petición falla desaparece y se devuelve el texto. Si no se elige etiqueta ni se escribe `#tag`, se usa la etiqueta cuyo nombre aparezca en el texto como palabra completa (sin distinguir mayúsculas ni acentos); si no aparece ninguna o aparecen varias, se avisa y no se pinta ni se envía nada; con un `#tag` que no coincide exactamente se espera al servidor, que es quien resuelve erratas
+- **Marcar subtareas**: el check cambia al momento y la API se llama después
 - **Aspecto**: cada tarea y subtarea es una tarjeta separada con una franja del color de su etiqueta a la izquierda, las subtareas indentadas y pegadas a su tarea. `List` en estilo `.plain`: la agrupada impone esquinas muy redondas y en iOS 27 pierde un margen lateral en la primera y la última columna. La pestaña de la columna activa se centra, también la primera y la última
 - **Buscar**: campo de búsqueda por título, notas o etiqueta; si coincide una subtarea se muestra también su tarea padre
 - **Opciones** (menú `···`): cambiar de tablero, columnas (crear, renombrar, reordenar, eliminar avisando de que se borran sus tareas), etiquetas (crear, renombrar, color, eliminar), editar perfil (nombre, correo, usuario, contraseña), recargar y cerrar sesión

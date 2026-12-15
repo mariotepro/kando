@@ -107,14 +107,22 @@ final class Store {
 
     /// `onShown` runs if the card can be drawn right away. Without a label nothing is drawn or
     /// sent; with a #tag we don't know, only the server can tell (it matches typos), so it waits.
-    func add(_ title: String, column: Int, label: Int?, onShown: () -> Void) async -> Bool {
+    func add(_ title: String, column: Int, label selected: Int?, onShown: () -> Void) async -> Bool {
+        var label = selected
         let labels = snapshot?.labels ?? []
         let tags = title.matches(of: #/#([\w\-]+)/#).map { String($0.1) }
-        let shown = labels.first { $0.id == label }
+        var shown = labels.first { $0.id == label }
             ?? tags.lazy.compactMap { tag in labels.first { $0.name.caseInsensitiveCompare(tag) == .orderedSame } }.first
         if label == nil, tags.isEmpty {
-            error = "Elige una etiqueta o escribe #etiqueta en la tarea"
-            return false
+            let mentioned = labels.filter { Self.mentions(title, $0.name) }
+            guard mentioned.count == 1 else {
+                error = mentioned.isEmpty
+                    ? "Elige una etiqueta o escribe #etiqueta en la tarea"
+                    : "La tarea menciona varias etiquetas (\(mentioned.map(\.name).joined(separator: ", "))). Elige cuál."
+                return false
+            }
+            label = mentioned[0].id
+            shown = mentioned[0]
         }
         if label != nil || shown != nil {
             showPending(title, column: column, label: shown)
@@ -128,6 +136,16 @@ final class Store {
             body["labelId"] = label
             try await api.send("POST", "api/tasks/quick", body)
         }
+    }
+
+    /// Whether `name` appears in `text` as whole words, ignoring case, accents and punctuation.
+    static func mentions(_ text: String, _ name: String) -> Bool {
+        func words(_ value: String) -> String {
+            let folded = value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            return " " + folded.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " "
+        }
+        let needle = words(name)
+        return needle != "  " && words(text).contains(needle)
     }
 
     func addSubtask(_ title: String, to parent: Card) async {
@@ -244,7 +262,18 @@ final class Store {
     }
 
     func toggle(_ card: Card) async {
+        if var next = snapshot {
+            for c in next.columns.indices {
+                if let t = next.columns[c].tasks.firstIndex(where: { $0.id == card.id }) {
+                    next.columns[c].tasks[t].completed = !card.completed
+                }
+            }
+            snapshot = next
+        }
+        generation += 1
+        pending += 1
         await perform {
+            defer { pending -= 1 }
             try await $0.send("PUT", "api/tasks/\(card.id)/completion", ["completed": !card.completed])
         }
     }
