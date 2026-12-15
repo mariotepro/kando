@@ -279,7 +279,22 @@ final class Store {
     }
 
     func delete(_ card: Card) async {
-        await perform { try await $0.send("DELETE", "api/tasks/\(card.id)") }
+        if var next = snapshot {
+            for index in next.columns.indices {
+                next.columns[index].tasks.removeAll { $0.id == card.id }
+                // Like the server: subtasks of a deleted task stay, as root tasks.
+                for t in next.columns[index].tasks.indices where next.columns[index].tasks[t].parentTaskId == card.id {
+                    next.columns[index].tasks[t].parentTaskId = nil
+                }
+            }
+            snapshot = next
+        }
+        generation += 1
+        pending += 1
+        await perform {
+            defer { pending -= 1 }
+            try await $0.send("DELETE", "api/tasks/\(card.id)")
+        }
     }
 }
 

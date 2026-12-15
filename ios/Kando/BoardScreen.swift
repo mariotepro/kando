@@ -111,6 +111,8 @@ struct BoardScreen: View {
     @State private var drag = DragState()
     @State private var boardFrame = CGRect.zero
     @State private var search = ""
+    @State private var searching = false
+    @FocusState private var searchFocused: Bool
     @State private var sheet: SettingsSheet?
     @State private var parent: Card?
     @State private var subtaskTitle = ""
@@ -130,14 +132,12 @@ struct BoardScreen: View {
             Group {
                 if let snapshot = store.snapshot {
                     VStack(spacing: 0) {
+                        if searching { searchField }
                         columnBar(snapshot.columns)
                         ScrollView(.horizontal) {
                             HStack(spacing: 0) {
                                 ForEach(snapshot.columns) { column in
-                                    ColumnView(column: column, active: column.id == columnID, incoming: column.id == columnID && drag.card?.columnId != column.id ? drag.card : nil,
-                                               search: search, editing: $editing, onDrop: drop,
-                                               onDelete: { doomed = $0 },
-                                               onSubtask: { subtaskTitle = ""; parent = $0 })
+                                    page(column)
                                         .containerRelativeFrame(.horizontal)
                                         .id(column.id)
                                 }
@@ -148,6 +148,7 @@ struct BoardScreen: View {
                         .scrollTargetBehavior(.paging)
                         .scrollPosition(id: $columnID)
                         .scrollDisabled(drag.card != nil)
+                        .overlay(alignment: .bottom) { QuickAdd(columnID: $columnID) }
                     }
                 } else {
                     ProgressView()
@@ -160,7 +161,6 @@ struct BoardScreen: View {
                 MenuPresenter(point: drag.origin, menu: drag.menu.map(menu(for:))) { drag.menu = nil }
                     .ignoresSafeArea()
             }
-            .searchable(text: $search, prompt: "Buscar tareas")
             .alert("Nueva subtarea", isPresented: Binding(get: { parent != nil }, set: { if !$0 { parent = nil } }),
                    presenting: parent) { parent in
                 TextField("Título", text: $subtaskTitle)
@@ -170,11 +170,6 @@ struct BoardScreen: View {
                 }
                 Button("Cancelar", role: .cancel) {}
             }
-            .confirmationDialog("¿Eliminar la tarea?",
-                                isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } }),
-                                titleVisibility: .visible, presenting: doomed) { card in
-                Button("Eliminar", role: .destructive) { Task { await store.delete(card) } }
-            } message: { Text($0.title) }
             .sheet(item: $sheet) { sheet in
                 switch sheet {
                 case .columns: ColumnsSettings()
@@ -184,24 +179,7 @@ struct BoardScreen: View {
             }
             .navigationTitle(store.snapshot?.board.name ?? "Kando")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                Menu("Opciones", systemImage: "ellipsis") {
-                    @Bindable var store = store
-                    Picker("Tablero", systemImage: "rectangle.stack", selection: $store.boardID) {
-                        ForEach(store.boards) { Text($0.name).tag(Optional($0.id)) }
-                    }
-                    .pickerStyle(.menu)
-                    Divider()
-                    Button("Columnas", systemImage: "rectangle.split.3x1") { sheet = .columns }
-                    Button("Etiquetas", systemImage: "tag") { sheet = .labels }
-                    Button("Editar perfil", systemImage: "person.crop.circle") { sheet = .profile }
-                    Divider()
-                    Button("Recargar", systemImage: "arrow.clockwise") { Task { await store.reload() } }
-                    Button("Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                        store.logout()
-                    }
-                }
-            }
+            .toolbar { toolbar }
             .sheet(item: $editing) { card in
                 CardEditor(card: card)
             }
@@ -239,6 +217,72 @@ struct BoardScreen: View {
                 columnID = keep
             }
         }
+    }
+
+    // Its own function: inline, the pager is too much for the type checker.
+    private func page(_ column: BoardColumn) -> some View {
+        let shown = column.id == columnID
+        let incoming: Card? = shown && drag.card?.columnId != column.id ? drag.card : nil
+        return ColumnView(column: column, active: shown, incoming: incoming, search: search,
+                          editing: $editing, onDrop: drop, doomed: $doomed,
+                          onSubtask: { subtaskTitle = ""; parent = $0 })
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button("Buscar", systemImage: "magnifyingglass") {
+                if searching { closeSearch() } else { withAnimation(.snappy) { searching = true } }
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) { optionsMenu }
+    }
+
+    private var optionsMenu: some View {
+        Menu("Opciones", systemImage: "ellipsis") {
+            @Bindable var store = store
+            Picker("Tablero", systemImage: "rectangle.stack", selection: $store.boardID) {
+                ForEach(store.boards) { Text($0.name).tag(Optional($0.id)) }
+            }
+            .pickerStyle(.menu)
+            Divider()
+            Button("Columnas", systemImage: "rectangle.split.3x1") { sheet = .columns }
+            Button("Etiquetas", systemImage: "tag") { sheet = .labels }
+            Button("Editar perfil", systemImage: "person.crop.circle") { sheet = .profile }
+            Divider()
+            Button("Recargar", systemImage: "arrow.clockwise") { Task { await store.reload() } }
+            Button("Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                store.logout()
+            }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Buscar tareas", text: $search)
+                    .focused($searchFocused)
+                    .submitLabel(.search)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 48)
+            .glass(in: Capsule())
+            Button(action: closeSearch) {
+                Image(systemName: "xmark").frame(width: 48, height: 48).contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .glass(in: Circle())
+            .accessibilityLabel("Cerrar búsqueda")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .transition(.move(edge: .top).combined(with: .opacity))
+        .onAppear { searchFocused = true }
+    }
+
+    private func closeSearch() {
+        search = ""
+        withAnimation(.snappy) { searching = false }
     }
 
     /// Releasing a carried card files it in the column on show (top of the column).
@@ -325,6 +369,61 @@ struct BoardScreen: View {
     }
 }
 
+/// One for the whole board, above the pager: it stays put when the column changes and
+/// creates in whichever column is on show.
+struct QuickAdd: View {
+    @Environment(Store.self) private var store
+    // A binding: onSubmit keeps the closure it was first given, and a plain value would be stale.
+    @Binding var columnID: Int?
+    @State private var title = ""
+    @State private var labelID: Int?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Menu {
+                Picker("Etiqueta", selection: $labelID) {
+                    Text("Según #etiqueta").tag(Int?.none)
+                    ForEach(store.snapshot?.labels ?? []) { Text($0.name).tag(Optional($0.id)) }
+                }
+            } label: {
+                Group {
+                    if let label = store.snapshot?.labels.first(where: { $0.id == labelID }) {
+                        Chip(label: label).padding(.horizontal, 10)
+                    } else {
+                        Image(systemName: "tag")
+                    }
+                }
+                .frame(minWidth: 48, minHeight: 48)
+                .contentShape(Capsule())
+                .glass(in: Capsule())
+            }
+            TextField("Nueva tarea #etiqueta", text: $title)
+                .submitLabel(.done)
+                .onSubmit(add)
+                .padding(.horizontal, 18)
+                .frame(height: 48)
+                .glass(in: Capsule())
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func add() {
+        let text = title.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty, let columnID else { return }
+        Task {
+            var shown = false
+            let saved = await store.add(text, column: columnID, label: labelID) {
+                shown = true
+                title = ""
+            }
+            if saved, !shown { title = "" }
+            // It was on screen and the request failed: give the text back.
+            if !saved, shown, title.isEmpty { title = text }
+        }
+    }
+}
+
 struct ColumnView: View {
     @Environment(Store.self) private var store
     @Environment(DragState.self) private var drag
@@ -336,11 +435,9 @@ struct ColumnView: View {
     let search: String
     @Binding var editing: Card?
     let onDrop: (Card) -> Void
-    let onDelete: (Card) -> Void
+    @Binding var doomed: Card?
     let onSubtask: (Card) -> Void
 
-    @State private var title = ""
-    @State private var labelID: Int?
     /// Card slid aside to show one of its actions, and how far (right > 0 > left).
     @State private var pull: (id: Int, x: CGFloat)?
     @State private var pullStart: CGFloat?
@@ -451,7 +548,8 @@ struct ColumnView: View {
             if !active, drag.card?.columnId == column.id { drag.slot = nil }
         }
         .onChange(of: drag.card?.id) { pull = nil }
-        .safeAreaInset(edge: .bottom) { quickAdd }
+        // Room for the floating quick-add, which belongs to the board.
+        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 64) }
         .refreshable { await store.reload() }
     }
 
@@ -493,44 +591,6 @@ struct ColumnView: View {
         return roots[index - 1]
     }
 
-    private var quickAdd: some View {
-        HStack {
-            TextField("Nueva tarea #etiqueta", text: $title)
-                .submitLabel(.done)
-                .onSubmit(add)
-            Menu {
-                Picker("Etiqueta", selection: $labelID) {
-                    Text("Según #etiqueta").tag(Int?.none)
-                    ForEach(store.snapshot?.labels ?? []) { Text($0.name).tag(Optional($0.id)) }
-                }
-            } label: {
-                if let label = store.snapshot?.labels.first(where: { $0.id == labelID }) {
-                    Chip(label: label)
-                } else {
-                    Image(systemName: "tag")
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(.bar)
-    }
-
-    private func add() {
-        let text = title.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { return }
-        Task {
-            var shown = false
-            let saved = await store.add(text, column: column.id, label: labelID) {
-                shown = true
-                title = ""
-            }
-            if saved, !shown { title = "" }
-            // It was on screen and the request failed: give the text back.
-            if !saved, shown, title.isEmpty { title = text }
-        }
-    }
-
     private func row(_ card: Card) -> some View {
         HStack(alignment: .firstTextBaseline) {
             if card.parentTaskId != nil {
@@ -567,6 +627,12 @@ struct ColumnView: View {
         .overlay(alignment: .leading) { stripe(card).frame(width: 4) }
         .clipShape(RoundedRectangle(cornerRadius: Self.corner))
         .offset(x: pullDistance(card))
+        // On the card itself: iOS anchors the dialog to the view that presents it.
+        .confirmationDialog("¿Eliminar la tarea?",
+                            isPresented: Binding(get: { doomed?.id == card.id }, set: { if !$0 { doomed = nil } }),
+                            titleVisibility: .visible) {
+            Button("Eliminar", role: .destructive) { Task { await store.delete(card) } }
+        } message: { Text(card.title) }
         .background { actionBlock(card) }
         .gesture(SwipePan(right: card.parentTaskId == nil || pullDistance(card) != 0) { state, x in
             swipe(card, state, x)
@@ -619,7 +685,7 @@ struct ColumnView: View {
     private func run(_ card: Card, _ x: CGFloat) {
         withAnimation(.snappy) { pull = nil }
         if x < 0 {
-            onDelete(card)
+            doomed = card
         } else if let parent = nestTarget(card) {
             Task { await store.nest(card, under: parent) }
         } else if card.parentTaskId == nil {
@@ -680,6 +746,17 @@ struct ColumnView: View {
             drag.held = nil
         default:
             break
+        }
+    }
+}
+
+extension View {
+    /// Liquid Glass where it exists (iOS 26), a translucent material before that.
+    @ViewBuilder func glass(in shape: some Shape) -> some View {
+        if #available(iOS 26, *) {
+            glassEffect(.regular.interactive(), in: shape)
+        } else {
+            background(.regularMaterial, in: shape)
         }
     }
 }
