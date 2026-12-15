@@ -2,6 +2,8 @@ package com.kando.controller;
 
 import com.kando.model.KandoUser;
 import com.kando.service.UserService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -12,16 +14,19 @@ import java.util.Map;
 
 @RestController
 @RequiredArgsConstructor
+@Tag(name = "Profile")
 public class ProfileController {
 
     private final UserService userService;
 
+    @Operation(summary = "Returns the authenticated user's profile")
     @GetMapping("/api/profile")
     public ResponseEntity<Map<String, Object>> getProfile(Authentication auth) {
         KandoUser user = userService.getProfileOrFallback(auth.getName());
         return ResponseEntity.ok(toMap(user));
     }
 
+    @Operation(summary = "Updates the authenticated user's profile, optionally changing the password")
     @PutMapping("/api/profile")
     public ResponseEntity<Map<String, Object>> updateProfile(@RequestBody Map<String, String> body,
                                                               Authentication auth) {
@@ -44,6 +49,7 @@ public class ProfileController {
         return ResponseEntity.ok(result);
     }
 
+    @Operation(summary = "Checks whether a username is available")
     @GetMapping("/api/profile/check-username")
     public ResponseEntity<Map<String, Boolean>> checkUsername(@RequestParam String username,
                                                                Authentication auth) {

@@ -1,5 +1,6 @@
 package com.kando.controller;
 
+import com.kando.dto.BoardView;
 import com.kando.dto.MoveRequest;
 import com.kando.dto.TaskRequest;
 import com.kando.model.Board;
@@ -9,6 +10,7 @@ import com.kando.model.Task;
 import com.kando.service.BoardService;
 import com.kando.service.LabelService;
 import com.kando.service.UserService;
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -77,12 +79,48 @@ public class BoardController {
     // ── Board REST endpoints ─────────────────────────────────────────────────
 
     /**
+     * Lists the authenticated user's boards, creating the default one on first use.
+     *
+     * @param authentication current user
+     * @return ordered boards
+     */
+    @Operation(tags = "Boards", summary = "Lists the authenticated user's boards")
+    @GetMapping("/api/boards")
+    @ResponseBody
+    public ResponseEntity<List<Board>> listBoards(Authentication authentication) {
+        KandoUser user = userService.getUserOrThrow(authentication.getName());
+        boardService.resolveActiveBoard(user, null);
+        return ResponseEntity.ok(boardService.listBoards(user.getId()));
+    }
+
+    /**
+     * Loads a board with its columns, tasks and labels.
+     *
+     * @param id board identifier
+     * @param authentication current user
+     * @return board snapshot
+     */
+    @Operation(tags = "Boards", summary = "Returns a board with its columns, tasks and labels")
+    @GetMapping("/api/boards/{id}")
+    @ResponseBody
+    public ResponseEntity<BoardView> getBoard(@PathVariable Long id, Authentication authentication) {
+        KandoUser user = userService.getUserOrThrow(authentication.getName());
+        Board board = boardService.requireOwnedBoard(id, user);
+        List<BoardView.ColumnView> columns = boardService.findAllColumns(board.getId()).stream()
+            .map(column -> new BoardView.ColumnView(
+                column.getId(), column.getName(), column.isDone(), column.getTasks()))
+            .toList();
+        return ResponseEntity.ok(new BoardView(board, columns, labelService.findAll(board.getId())));
+    }
+
+    /**
      * Creates a new board for the authenticated user.
      *
      * @param body request body with the board name
      * @param authentication current user
      * @return created board
      */
+    @Operation(tags = "Boards", summary = "Creates a new board for the authenticated user")
     @PostMapping("/api/boards")
     @ResponseBody
     public ResponseEntity<Board> createBoard(@RequestBody Map<String, String> body,
@@ -99,6 +137,7 @@ public class BoardController {
      * @param authentication current user
      * @return updated board
      */
+    @Operation(tags = "Boards", summary = "Renames a board owned by the authenticated user")
     @PutMapping("/api/boards/{id}")
     @ResponseBody
     public ResponseEntity<Board> renameBoard(@PathVariable Long id,
@@ -115,6 +154,7 @@ public class BoardController {
      * @param authentication current user
      * @return empty response
      */
+    @Operation(tags = "Boards", summary = "Deletes a board owned by the authenticated user, with its columns and tasks")
     @DeleteMapping("/api/boards/{id}")
     @ResponseBody
     public ResponseEntity<Void> deleteBoard(@PathVariable Long id, Authentication authentication) {
@@ -132,6 +172,7 @@ public class BoardController {
      * @param authentication current user
      * @return created column
      */
+    @Operation(tags = "Columns", summary = "Creates a new board column")
     @PostMapping("/api/columns")
     @ResponseBody
     public ResponseEntity<BoardColumn> createColumn(@RequestBody Map<String, Object> body,
@@ -149,6 +190,7 @@ public class BoardController {
      * @param authentication current user
      * @return updated column
      */
+    @Operation(tags = "Columns", summary = "Renames an existing column")
     @PutMapping("/api/columns/{id}")
     @ResponseBody
     public ResponseEntity<BoardColumn> renameColumn(@PathVariable Long id,
@@ -165,6 +207,7 @@ public class BoardController {
      * @param authentication current user
      * @return empty response
      */
+    @Operation(tags = "Columns", summary = "Deletes a column together with its tasks")
     @DeleteMapping("/api/columns/{id}")
     @ResponseBody
     public ResponseEntity<Void> deleteColumn(@PathVariable Long id, Authentication authentication) {
@@ -180,6 +223,7 @@ public class BoardController {
      * @param authentication current user
      * @return empty response
      */
+    @Operation(tags = "Columns", summary = "Persists the current column order")
     @PostMapping("/api/columns/reorder")
     @ResponseBody
     public ResponseEntity<Void> reorderColumns(@RequestBody List<Long> orderedIds, Authentication authentication) {
@@ -196,6 +240,7 @@ public class BoardController {
      * @param authentication current user
      * @return empty response
      */
+    @Operation(tags = "Columns", summary = "Reorders the tasks in a column by label, preserving parent/subtask blocks")
     @PostMapping("/api/columns/{id}/sort-by-label")
     @ResponseBody
     public ResponseEntity<Void> sortColumnByLabel(@PathVariable Long id,
@@ -224,6 +269,7 @@ public class BoardController {
      * @param authentication current user
      * @return created task
      */
+    @Operation(tags = "Tasks", summary = "Creates a lightweight task from the board quick-add input")
     @PostMapping("/api/tasks/quick")
     @ResponseBody
     public ResponseEntity<Task> createQuick(@RequestBody Map<String, Object> body, Authentication authentication) {
@@ -241,6 +287,7 @@ public class BoardController {
      * @param authentication current user
      * @return task details
      */
+    @Operation(tags = "Tasks", summary = "Loads the task details shown in the modal")
     @GetMapping("/api/tasks/{id}")
     @ResponseBody
     public ResponseEntity<Task> getTask(@PathVariable Long id, Authentication authentication) {
@@ -255,6 +302,7 @@ public class BoardController {
      * @param authentication current user
      * @return ordered list of column transitions
      */
+    @Operation(tags = "Tasks", summary = "Returns the column-transition history for a task")
     @GetMapping("/api/tasks/{id}/history")
     @ResponseBody
     public ResponseEntity<List<Map<String, String>>> getTaskHistory(@PathVariable Long id, Authentication authentication) {
@@ -270,6 +318,7 @@ public class BoardController {
      * @param authentication current user
      * @return updated task
      */
+    @Operation(tags = "Tasks", summary = "Updates task metadata from the modal")
     @PutMapping("/api/tasks/{id}")
     @ResponseBody
     public ResponseEntity<Task> updateTask(@PathVariable Long id,
@@ -287,6 +336,7 @@ public class BoardController {
      * @param authentication current user
      * @return empty response
      */
+    @Operation(tags = "Tasks", summary = "Persists a drag-and-drop task move")
     @PostMapping("/api/tasks/{id}/move")
     @ResponseBody
     public ResponseEntity<Void> moveTask(@PathVariable Long id,
@@ -305,6 +355,7 @@ public class BoardController {
      * @param authentication current user
      * @return updated task
      */
+    @Operation(tags = "Tasks", summary = "Updates the completion state rendered by subtask checklists")
     @PutMapping("/api/tasks/{id}/completion")
     @ResponseBody
     public ResponseEntity<Task> updateTaskCompletion(@PathVariable Long id,
@@ -325,6 +376,7 @@ public class BoardController {
      * @param authentication current user
      * @return empty response
      */
+    @Operation(tags = "Tasks", summary = "Deletes the selected task")
     @DeleteMapping("/api/tasks/{id}")
     @ResponseBody
     public ResponseEntity<Void> deleteTask(@PathVariable Long id, Authentication authentication) {
