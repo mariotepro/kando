@@ -88,8 +88,42 @@ final class Store {
         return succeeded
     }
 
-    func add(_ title: String, column: Int, label: Int?) async -> Bool {
-        await perform { api in
+    /// Shows a card that is still being created. It has a throwaway negative id until the
+    /// reload after the request brings the real one, or removes it if the request failed.
+    private func showPending(_ rawTitle: String, column: Int, parent: Card? = nil, label: Tag?) {
+        let title = rawTitle.replacing(#/#[\w\-]+/#, with: "").trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty, var next = snapshot,
+              let index = next.columns.firstIndex(where: { $0.id == column }) else { return }
+        let card = Card(id: -(generation + 1), title: title, columnId: column, parentTaskId: parent?.id,
+                        completed: false, primaryLabel: label)
+        let tasks = next.columns[index].tasks
+        var position = 0
+        if let parent, let last = tasks.lastIndex(where: { $0.id == parent.id || $0.parentTaskId == parent.id }) {
+            position = last + 1
+        }
+        next.columns[index].tasks.insert(card, at: position)
+        snapshot = next
+    }
+
+    /// `onShown` runs if the card can be drawn right away. Without a label nothing is drawn or
+    /// sent; with a #tag we don't know, only the server can tell (it matches typos), so it waits.
+    func add(_ title: String, column: Int, label: Int?, onShown: () -> Void) async -> Bool {
+        let labels = snapshot?.labels ?? []
+        let tags = title.matches(of: #/#([\w\-]+)/#).map { String($0.1) }
+        let shown = labels.first { $0.id == label }
+            ?? tags.lazy.compactMap { tag in labels.first { $0.name.caseInsensitiveCompare(tag) == .orderedSame } }.first
+        if label == nil, tags.isEmpty {
+            error = "Elige una etiqueta o escribe #etiqueta en la tarea"
+            return false
+        }
+        if label != nil || shown != nil {
+            showPending(title, column: column, label: shown)
+            onShown()
+        }
+        generation += 1
+        pending += 1
+        return await perform { api in
+            defer { pending -= 1 }
             var body: [String: Any] = ["title": title, "columnId": column]
             body["labelId"] = label
             try await api.send("POST", "api/tasks/quick", body)
@@ -97,7 +131,11 @@ final class Store {
     }
 
     func addSubtask(_ title: String, to parent: Card) async {
+        showPending(title, column: parent.columnId, parent: parent, label: parent.primaryLabel)
+        generation += 1
+        pending += 1
         await perform { api in
+            defer { pending -= 1 }
             var body: [String: Any] = ["title": title, "columnId": parent.columnId]
             body["labelId"] = parent.primaryLabel?.id
             let data = try await api.send("POST", "api/tasks/quick", body)

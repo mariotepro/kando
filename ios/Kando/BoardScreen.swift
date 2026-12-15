@@ -520,8 +520,14 @@ struct ColumnView: View {
         let text = title.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return }
         Task {
-            // Keep the text if the server rejects it (e.g. unknown #label).
-            if await store.add(text, column: column.id, label: labelID) { title = "" }
+            var shown = false
+            let saved = await store.add(text, column: column.id, label: labelID) {
+                shown = true
+                title = ""
+            }
+            if saved, !shown { title = "" }
+            // It was on screen and the request failed: give the text back.
+            if !saved, shown, title.isEmpty { title = text }
         }
     }
 
