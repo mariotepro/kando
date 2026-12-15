@@ -30,6 +30,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.text.Normalizer;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -613,11 +614,38 @@ public class BoardService {
             return requireLabelInBoard(labelId, boardId);
         }
 
+        if (!HASHTAG.matcher(title).find()) {
+            return resolveMentionedLabel(title, boardId);
+        }
+
         return resolveFirstMatchingHashtag(title, boardId)
             .orElseThrow(() -> {
                 log.debug("Rejecting quick task because no valid label could be resolved from '{}'", title);
                 return new LabelNotFoundException("A label is required to create a task");
             });
+    }
+
+    private Label resolveMentionedLabel(String title, Long boardId) {
+        String text = toWords(title);
+        List<Label> mentioned = labelService.findAll(boardId).stream()
+            .filter(label -> !toWords(label.getName()).isBlank() && text.contains(toWords(label.getName())))
+            .toList();
+        if (mentioned.isEmpty()) {
+            throw new LabelNotFoundException("Añade una #etiqueta o menciona una existente en la tarea");
+        }
+        if (mentioned.size() > 1) {
+            String names = mentioned.stream().map(Label::getName).collect(Collectors.joining(", "));
+            throw new LabelNotFoundException("La tarea menciona varias etiquetas (" + names + "). Indica cuál con #etiqueta");
+        }
+        return mentioned.getFirst();
+    }
+
+    // Space-padded words without case, accents or punctuation, so contains() only matches whole words.
+    private static String toWords(String value) {
+        String folded = Normalizer.normalize(value, Normalizer.Form.NFD)
+            .replaceAll("\\p{M}+", "")
+            .toLowerCase(Locale.ROOT);
+        return " " + folded.replaceAll("[^\\p{L}\\p{N}]+", " ").strip() + " ";
     }
 
     private String stripHashtags(String text) {

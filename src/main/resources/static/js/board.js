@@ -1662,7 +1662,7 @@ function submitQuickAddTask(input, title, colId, labelId) {
       input.focus();
     })
     .catch(async error => {
-      if (!labelId && error.status === 404) {
+      if (!labelId && error.status === 404 && QUICK_LABEL_PATTERN.test(title)) {
         const newLabelId = await promptCreateMissingLabel(title, window.KANDO.activeBoardId);
         if (newLabelId) {
           submitQuickAddTask(input, title, colId, newLabelId);
@@ -1720,13 +1720,6 @@ function buildTaskCardElement(task) {
 }
 
 function validateQuickAddTitle(title) {
-  if (!QUICK_LABEL_PATTERN.test(title)) {
-    return {
-      valid: false,
-      message: 'Añade una #etiqueta existente para crear la tarea.'
-    };
-  }
-
   const plainTitle = normalizeQuickAddTitle(title);
   if (!plainTitle) {
     return {

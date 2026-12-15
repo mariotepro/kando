@@ -56,7 +56,7 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
 
 - **Creación rápida (quick add)**: tarjeta al final de cada columna, placeholder "Nueva tarea"
   - Se activa con Enter
-  - Requiere una `#etiqueta` que resuelva a una etiqueta existente o cercana
+  - Requiere una etiqueta: una `#etiqueta` que resuelva a una existente o cercana o, si no se escribe ningún `#`, el nombre de una etiqueta del tablero mencionado en el texto como palabra completa (sin distinguir mayúsculas ni acentos). Si no se menciona ninguna o se mencionan varias, no se crea y se avisa. La regla vive en `BoardService.resolveMentionedLabel`
   - El título se guarda limpio (sin hashtags)
 - **Una sola etiqueta por tarea**: en la UX actual cada tarea tiene exactamente una etiqueta visible/asignable
 - **Modal completo**: abre al hacer clic en cualquier tarjeta existente o en el botón "Crear" del navbar
@@ -234,10 +234,20 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
 - App nativa SwiftUI en `ios/`, contra el servidor Kando. Se entra con la dirección del servidor, usuario y contraseña (HTTP Basic sobre `/api/**`; la contraseña se guarda en el llavero). Fuera de la red local el servidor necesita HTTPS
 - Tableros (selector), columnas en páginas deslizables, arranque en `Hoy` si tiene tareas
 - Tareas: alta rápida con `#etiqueta` o selector (cajetín fijo abajo del todo; la tarea nueva entra arriba de la columna), edición (título, notas, fecha límite, etiqueta, columna), borrar con confirmación
-- **Mover entre columnas**: mantener pulsada una tarjeta (solo tareas raíz) y arrastrarla; sigue al dedo como copia flotante. Si se mantiene cerca del borde izquierdo o derecho, la app cambia sola de columna cada 0,7 s; al soltar, la tarea queda arriba de la columna que se esté viendo. Es un gesto propio (pulsación larga + arrastre), no el drag & drop del sistema: este se cancelaba al cambiar de página. Las columnas son un scroll horizontal paginado que mantiene todas las páginas vivas, para que la tarjeta arrastrada no desaparezca al cambiar de columna. Mientras se arrastra se desactiva el scroll y no se refresca en segundo plano. Ya no hay arrastre sobre las pestañas ni menú contextual: al coincidir con la pulsación larga, se retiró. Borrar y añadir subtarea siguen en los gestos de deslizar la fila
+- **Menú y arrastre de tareas** (tareas y subtareas): mantener pulsada una tarjeta y soltar sin moverla abre el menú nativo de iOS con Editar, Añadir subtarea (solo tareas raíz), Mover a (submenú con las demás columnas) y Eliminar (con confirmación). Si se mueve el dedo sin soltar, la tarjeta se arrastra como copia flotante; cerca del borde izquierdo o derecho cambia de columna cada 0,7 s. Soltada en otra columna queda arriba (una subtarea pasa a tarea raíz); soltada en la suya se reordena, las raíces entre raíces y las subtareas entre sus hermanas
+  - Gesto con `UILongPressGestureRecognizer` (`UIGestureRecognizerRepresentable`): un gesto de SwiftUI sobre las filas bloqueaba el scroll vertical, y el drag & drop del sistema se cancelaba al cambiar de página
+  - El movimiento es optimista: la tarjeta aparece en destino al momento y la API se llama después; la recarga posterior la devuelve a su sitio si la petición falla
+- **Acciones deslizando**: deslizar despacio una tarjeta descubre su acción ocupando todo el hueco (como WhatsApp). A la izquierda, Eliminar; a la derecha, en tareas raíz, Hacer subtarea (si está justo debajo de otra con la misma etiqueta y no tiene subtareas) o Nueva subtarea. A media distancia queda abierta, hasta el final se ejecuta, y al cambiar de columna se cierra. Un golpe rápido cambia de columna. Es un `UIPanGestureRecognizer` con prioridad sobre el paginador; no se usan `swipeActions`, que competían con él
+- **Previsualización al arrastrar**: un hueco con borde discontinuo muestra dónde y cómo quedará la tarjeta al soltar, tanto en otra columna como en la suya al reordenar
+- **Cajetín de nueva tarea**: uno solo para todo el tablero, flotante abajo (Liquid Glass en iOS 26) con el selector de etiqueta a la izquierda. No se mueve al cambiar de columna, conserva el texto a medias y crea en la columna visible
+- **Crear tareas y subtareas**: la tarjeta aparece al momento y la API se llama después; si la petición falla desaparece y se devuelve el texto. Si no se elige etiqueta ni se escribe `#tag`, se usa la etiqueta cuyo nombre aparezca en el texto como palabra completa (sin distinguir mayúsculas ni acentos); si no aparece ninguna o aparecen varias, se avisa y no se pinta ni se envía nada; con un `#tag` que no coincide exactamente se espera al servidor, que es quien resuelve erratas
+- **Marcar subtareas y eliminar**: el check cambia y la tarjeta borrada desaparece al momento; la API se llama después. Las subtareas de una tarea borrada pasan a raíz, como en el servidor
+- **Aspecto**: cada tarea y subtarea es una tarjeta separada con una franja del color de su etiqueta a la izquierda, las subtareas indentadas y pegadas a su tarea. `List` en estilo `.plain`: la agrupada impone esquinas muy redondas y en iOS 27 pierde un margen lateral en la primera y la última columna. La pestaña de la columna activa se centra, también la primera y la última
+- **Buscar**: lupa arriba a la izquierda, que abre un campo por título, notas o etiqueta; si coincide una subtarea se muestra también su tarea padre
+- **Opciones** (menú `···`): cambiar de tablero, columnas (crear, renombrar, reordenar, eliminar avisando de que se borran sus tareas), etiquetas (crear, renombrar, color, eliminar), editar perfil (nombre, correo, usuario, contraseña), recargar y cerrar sesión
 - Subtareas: crear (swipe o menú de la tarjeta) y marcar como hechas
 - Se refresca al volver a primer plano, tirando hacia abajo y **cada 5 s en segundo plano silencioso**, así que los cambios hechos en la web aparecen solos
-- Solo en la web: gestión de tableros, columnas y etiquetas, historial, perfil, exportación, ordenar, reordenar arrastrando y colapso de tareas antiguas hechas
+- Solo en la web: crear/renombrar/borrar tableros, historial, exportación, ordenar, reordenar tareas arrastrando dentro de una columna y colapso de tareas antiguas hechas
 - Con firma gratuita de Apple la app caduca a los 7 días y hay que reinstalarla desde Xcode
 
 ### Autenticación

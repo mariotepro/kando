@@ -27,12 +27,12 @@ struct BoardColumn: Decodable, Equatable, Identifiable {
     let id: Int
     let name: String
     let done: Bool
-    let tasks: [Card]
+    var tasks: [Card]
 }
 
 struct Snapshot: Decodable, Equatable {
     let board: Board
-    let columns: [BoardColumn]
+    var columns: [BoardColumn]
     let labels: [Tag]
 }
 
