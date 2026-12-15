@@ -44,17 +44,29 @@ final class Store {
         snapshot = nil
     }
 
-    func reload() async {
+    /// `quiet` is for the background refresh: a failed poll must not pop an alert every few seconds.
+    /// Values are only assigned when they changed, so an unchanged board never re-renders.
+    func reload(quiet: Bool = false) async {
         guard let api else { return }
         do {
-            boards = try await api.get("api/boards")
-            if !boards.contains(where: { $0.id == boardID }) { boardID = boards.first?.id }
-            if let boardID { snapshot = try await api.get("api/boards/\(boardID)") }
+            let fresh: [Board] = try await api.get("api/boards")
+            if fresh != boards { boards = fresh }
+            if !fresh.contains(where: { $0.id == boardID }) { boardID = fresh.first?.id }
+            if let boardID {
+                let board: Snapshot = try await api.get("api/boards/\(boardID)")
+                if board != snapshot { snapshot = board }
+            }
         } catch is CancellationError {
         } catch let error as URLError where error.code == .cancelled {
         } catch {
-            self.error = error.localizedDescription
+            if !quiet { self.error = error.localizedDescription }
         }
+    }
+
+    func moveTask(id: Int, to column: Int) async {
+        guard let card = snapshot?.columns.flatMap(\.tasks).first(where: { $0.id == id }),
+              card.columnId != column else { return }
+        await move(card, to: column)
     }
 
     /// Runs a change and then reloads, so the screen always mirrors the server.
