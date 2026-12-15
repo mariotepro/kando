@@ -8,6 +8,9 @@ final class Store {
     private(set) var snapshot: Snapshot?
     var boardID: Int? { didSet { UserDefaults.standard.set(boardID, forKey: "boardID") } }
     var error: String?
+    /// Bumped by every optimistic change, so a reload that started earlier cannot undo it on screen.
+    private var generation = 0
+    private var pending = 0
 
     init() {
         let defaults = UserDefaults.standard
@@ -47,14 +50,15 @@ final class Store {
     /// `quiet` is for the background refresh: a failed poll must not pop an alert every few seconds.
     /// Values are only assigned when they changed, so an unchanged board never re-renders.
     func reload(quiet: Bool = false) async {
-        guard let api else { return }
+        guard let api, pending == 0 else { return }
+        let started = generation
         do {
             let fresh: [Board] = try await api.get("api/boards")
             if fresh != boards { boards = fresh }
             if !fresh.contains(where: { $0.id == boardID }) { boardID = fresh.first?.id }
             if let boardID {
                 let board: Snapshot = try await api.get("api/boards/\(boardID)")
-                if board != snapshot { snapshot = board }
+                if board != snapshot, started == generation, pending == 0 { snapshot = board }
             }
         } catch is CancellationError {
         } catch let error as URLError where error.code == .cancelled {
@@ -107,9 +111,97 @@ final class Store {
         await perform { try await $0.put(card, label: label) }
     }
 
+    /// Shows the card in its new column at once and tells the server afterwards.
+    /// `perform` reloads at the end, which also puts it back if the request failed.
     func move(_ card: Card, to column: Int) async {
+        if var next = snapshot, let target = next.columns.firstIndex(where: { $0.id == column }) {
+            let family = next.columns.flatMap(\.tasks).filter { $0.id == card.id || $0.parentTaskId == card.id }
+            let ids = Set(family.map(\.id))
+            for index in next.columns.indices { next.columns[index].tasks.removeAll { ids.contains($0.id) } }
+            next.columns[target].tasks.insert(contentsOf: family.map {
+                var moved = $0
+                moved.columnId = column
+                if moved.id == card.id { moved.parentTaskId = nil }
+                return moved
+            }, at: 0)
+            snapshot = next
+        }
+        generation += 1
+        pending += 1
         await perform {
+            defer { pending -= 1 }
+
             try await $0.send("POST", "api/tasks/\(card.id)/move", ["targetColumnId": column, "newPosition": 0])
+        }
+    }
+
+    /// Files `card` as the last subtask of `parent`.
+    func nest(_ card: Card, under parent: Card) async {
+        let siblings = snapshot?.columns.flatMap(\.tasks).filter { $0.parentTaskId == parent.id }.count ?? 0
+        await perform {
+            try await $0.send("POST", "api/tasks/\(card.id)/move",
+                              ["targetColumnId": parent.columnId, "newPosition": siblings, "parentTaskId": parent.id])
+        }
+    }
+
+    /// Puts `card` at `slot` among its siblings (root tasks, or subtasks of the same parent), at once
+    /// on screen and afterwards on the server.
+    func reorder(_ card: Card, to slot: Int) async {
+        guard var next = snapshot, let index = next.columns.firstIndex(where: { $0.id == card.columnId }) else { return }
+        let tasks = next.columns[index].tasks
+        let peers = tasks.filter { $0.parentTaskId == card.parentTaskId && $0.id != card.id }
+        let block = tasks.filter { $0.id == card.id || $0.parentTaskId == card.id }
+        var rest = tasks.filter { task in !block.contains { $0.id == task.id } }
+        var position = rest.count
+        if slot < peers.count {
+            position = rest.firstIndex { $0.id == peers[slot].id } ?? rest.count
+        } else if let last = peers.last, card.parentTaskId != nil {
+            position = (rest.firstIndex { $0.id == last.id } ?? rest.count - 1) + 1
+        }
+        rest.insert(contentsOf: block, at: position)
+        guard rest != tasks else { return }
+        next.columns[index].tasks = rest
+        snapshot = next
+        generation += 1
+        pending += 1
+        await perform { api in
+            defer { pending -= 1 }
+            if let parent = card.parentTaskId {
+                // The server always appends a subtask to its parent, so the ones that go
+                // after it are re-appended behind it, in order.
+                for task in [card] + peers.dropFirst(slot) {
+                    try await api.send("POST", "api/tasks/\(task.id)/move",
+                                       ["targetColumnId": task.columnId, "newPosition": 0, "parentTaskId": parent])
+                }
+            } else {
+                try await api.send("POST", "api/tasks/\(card.id)/move",
+                                   ["targetColumnId": card.columnId, "newPosition": position])
+            }
+        }
+    }
+
+    func saveProfile(_ fields: [String: Any], username: String, newPassword: String?) async -> Bool {
+        guard let current = api else { return false }
+        do {
+            // Two requests: the server renames before it checks the password, so a wrong
+            // current password must not leave us holding a stale username.
+            try await current.send("PUT", "api/profile", fields.merging(["username": username]) { $1 })
+            var updated = API(base: current.base, user: username, password: current.password)
+            api = updated
+            UserDefaults.standard.set(username, forKey: "user")
+            if let newPassword {
+                var body = fields.merging(["username": username]) { $1 }
+                body["currentPassword"] = current.password
+                body["newPassword"] = newPassword
+                try await updated.send("PUT", "api/profile", body)
+                updated = API(base: current.base, user: username, password: newPassword)
+                Keychain.save(newPassword)
+                api = updated
+            }
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
         }
     }
 

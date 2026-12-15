@@ -5,6 +5,102 @@ import SwiftUI
 @Observable final class DragState {
     var card: Card?
     var location = CGPoint.zero
+    /// Card under a long press that has not moved yet: released it opens the menu, moved it is dragged.
+    var held: Card?
+    /// Card whose menu has to open now.
+    var menu: Card?
+    var origin = CGPoint.zero
+    /// Where the carried card would go among its siblings, while it is over its own column.
+    var slot: Int?
+}
+
+/// UIKit's recognizer rather than a SwiftUI gesture: it lets the list scroll until the press
+/// is long enough, and it reports cancellation.
+struct LongPress: UIGestureRecognizerRepresentable {
+    let action: (UIGestureRecognizer.State, CGPoint) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let recognizer = UILongPressGestureRecognizer()
+        recognizer.minimumPressDuration = 0.35
+        return recognizer
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        action(recognizer.state, recognizer.location(in: nil))
+    }
+}
+
+/// Horizontal pan for the actions of a row. It goes before the pager's own pan, except for a
+/// quick flick, which is left to the pager to change column.
+struct SwipePan: UIGestureRecognizerRepresentable {
+    let right: Bool
+    let action: (UIGestureRecognizer.State, CGFloat) -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        /// Points per second above which a swipe means "change column".
+        static let flick: CGFloat = 300
+        var right = true
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
+            let velocity = pan.velocity(in: nil)
+            return abs(velocity.x) > abs(velocity.y) && abs(velocity.x) < Self.flick && (right || velocity.x < 0)
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let recognizer = UIPanGestureRecognizer()
+        recognizer.delegate = context.coordinator
+        context.coordinator.right = right
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.right = right
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        action(recognizer.state, recognizer.translation(in: nil).x)
+    }
+}
+
+/// Opens a real iOS menu at a point. UIKit only shows one from a control, so this is an
+/// invisible button that gets "pressed" from code.
+struct MenuPresenter: UIViewRepresentable {
+    let point: CGPoint
+    let menu: UIMenu?
+    let presented: () -> Void
+
+    final class Host: UIView {
+        let button = UIButton()
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
+    }
+
+    func makeUIView(context: Context) -> Host {
+        let host = Host()
+        host.button.showsMenuAsPrimaryAction = true
+        host.button.preferredMenuElementOrder = .fixed
+        host.addSubview(host.button)
+        return host
+    }
+
+    func updateUIView(_ host: Host, context: Context) {
+        guard let menu else { return }
+        host.button.menu = menu
+        DispatchQueue.main.async {
+            let local = host.convert(point, from: nil)
+            host.button.frame = CGRect(x: local.x - 1, y: local.y - 1, width: 2, height: 2)
+            host.button.performPrimaryAction()
+            presented()
+        }
+    }
 }
 
 struct BoardScreen: View {
@@ -14,6 +110,11 @@ struct BoardScreen: View {
     @State private var editing: Card?
     @State private var drag = DragState()
     @State private var boardFrame = CGRect.zero
+    @State private var search = ""
+    @State private var sheet: SettingsSheet?
+    @State private var parent: Card?
+    @State private var subtaskTitle = ""
+    @State private var doomed: Card?
 
     private static let edgeWidth: CGFloat = 56
 
@@ -33,7 +134,10 @@ struct BoardScreen: View {
                         ScrollView(.horizontal) {
                             HStack(spacing: 0) {
                                 ForEach(snapshot.columns) { column in
-                                    ColumnView(column: column, editing: $editing, onDrop: drop)
+                                    ColumnView(column: column, active: column.id == columnID, incoming: column.id == columnID && drag.card?.columnId != column.id ? drag.card : nil,
+                                               search: search, editing: $editing, onDrop: drop,
+                                               onDelete: { doomed = $0 },
+                                               onSubtask: { subtaskTitle = ""; parent = $0 })
                                         .containerRelativeFrame(.horizontal)
                                         .id(column.id)
                                 }
@@ -52,14 +156,46 @@ struct BoardScreen: View {
             .environment(drag)
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { boardFrame = $0 }
             .overlay { ghost }
+            .overlay {
+                MenuPresenter(point: drag.origin, menu: drag.menu.map(menu(for:))) { drag.menu = nil }
+                    .ignoresSafeArea()
+            }
+            .searchable(text: $search, prompt: "Buscar tareas")
+            .alert("Nueva subtarea", isPresented: Binding(get: { parent != nil }, set: { if !$0 { parent = nil } }),
+                   presenting: parent) { parent in
+                TextField("Título", text: $subtaskTitle)
+                Button("Crear") {
+                    let title = subtaskTitle
+                    Task { await store.addSubtask(title, to: parent) }
+                }
+                Button("Cancelar", role: .cancel) {}
+            }
+            .confirmationDialog("¿Eliminar la tarea?",
+                                isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } }),
+                                titleVisibility: .visible, presenting: doomed) { card in
+                Button("Eliminar", role: .destructive) { Task { await store.delete(card) } }
+            } message: { Text($0.title) }
+            .sheet(item: $sheet) { sheet in
+                switch sheet {
+                case .columns: ColumnsSettings()
+                case .labels: LabelsSettings()
+                case .profile: ProfileSettings()
+                }
+            }
             .navigationTitle(store.snapshot?.board.name ?? "Kando")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                Menu("Tableros", systemImage: "rectangle.stack") {
+                Menu("Opciones", systemImage: "ellipsis") {
                     @Bindable var store = store
-                    Picker("Tablero", selection: $store.boardID) {
+                    Picker("Tablero", systemImage: "rectangle.stack", selection: $store.boardID) {
                         ForEach(store.boards) { Text($0.name).tag(Optional($0.id)) }
                     }
+                    .pickerStyle(.menu)
+                    Divider()
+                    Button("Columnas", systemImage: "rectangle.split.3x1") { sheet = .columns }
+                    Button("Etiquetas", systemImage: "tag") { sheet = .labels }
+                    Button("Editar perfil", systemImage: "person.crop.circle") { sheet = .profile }
+                    Divider()
                     Button("Recargar", systemImage: "arrow.clockwise") { Task { await store.reload() } }
                     Button("Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                         store.logout()
@@ -83,7 +219,8 @@ struct BoardScreen: View {
             // Pick up changes made from the web (or another device) every few seconds.
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
-                if scenePhase == .active && editing == nil && drag.card == nil { await store.reload(quiet: true) }
+                // Not scenePhase: this closure keeps the value it had when the task started.
+                if UIApplication.shared.applicationState == .active && editing == nil && drag.card == nil { await store.reload(quiet: true) }
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -92,8 +229,14 @@ struct BoardScreen: View {
         .onChange(of: store.snapshot?.columns.map(\.id)) {
             // Like the web on mobile: start on "Hoy" when the board changes.
             let columns = store.snapshot?.columns ?? []
-            if !columns.contains(where: { $0.id == columnID }) {
-                columnID = (columns.first { $0.name == "Hoy" && !$0.tasks.isEmpty } ?? columns.first)?.id
+            let keep = columns.contains { $0.id == columnID } ? columnID
+                : (columns.first { $0.name == "Hoy" && !$0.tasks.isEmpty } ?? columns.first)?.id
+            // Set it again after layout: when columns are added or reordered the pager keeps
+            // its old offset, which would show a different column than the selected one.
+            columnID = nil
+            Task {
+                try? await Task.sleep(for: .milliseconds(80))
+                columnID = keep
             }
         }
     }
@@ -101,7 +244,12 @@ struct BoardScreen: View {
     /// Releasing a carried card files it in the column on show (top of the column).
     private func drop(_ card: Card) {
         guard let columnID else { return }
-        Task { await store.moveTask(id: card.id, to: columnID) }
+        if card.columnId == columnID {
+            guard let slot = drag.slot else { return }
+            Task { await store.reorder(card, to: slot) }
+        } else {
+            Task { await store.moveTask(id: card.id, to: columnID) }
+        }
     }
 
     private var ghost: some View {
@@ -117,6 +265,27 @@ struct BoardScreen: View {
             }
         }
         .allowsHitTesting(false)
+    }
+
+    private func menu(for card: Card) -> UIMenu {
+        func action(_ title: String, _ icon: String, _ attributes: UIMenuElement.Attributes = [],
+                    _ run: @escaping () -> Void) -> UIAction {
+            UIAction(title: title, image: UIImage(systemName: icon), attributes: attributes) { _ in run() }
+        }
+        var main = [action("Editar", "pencil") { editing = card }]
+        if card.parentTaskId == nil {
+            main.append(action("Añadir subtarea", "plus") { subtaskTitle = ""; parent = card })
+        }
+        let targets = (store.snapshot?.columns ?? []).filter { $0.id != card.columnId }.map { column in
+            UIAction(title: column.name) { _ in Task { await store.move(card, to: column.id) } }
+        }
+        var children: [UIMenuElement] = main
+        if !targets.isEmpty {
+            children.append(UIMenu(title: "Mover a", image: UIImage(systemName: "arrow.right"), children: targets))
+        }
+        children.append(UIMenu(options: .displayInline,
+                               children: [action("Eliminar", "trash", .destructive) { doomed = card }]))
+        return UIMenu(children: children)
     }
 
     private func stepColumn(_ direction: Int) {
@@ -137,13 +306,21 @@ struct BoardScreen: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .tint(column.id == columnID ? Color(hex: "#cba6f7") : .gray)
+                .id(Optional(column.id))
             }
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
         return ViewThatFits(in: .horizontal) {
             tabs
-            ScrollView(.horizontal) { tabs }.scrollIndicators(.hidden)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) { tabs }
+                    .scrollIndicators(.hidden)
+                    // Half a screen of margin on each side, so the first and last tab can sit centred too.
+                    .contentMargins(.horizontal, max(0, boardFrame.width / 2 - 30), for: .scrollContent)
+                    .onAppear { proxy.scrollTo(columnID, anchor: .center) }
+                    .onChange(of: columnID) { _, id in withAnimation { proxy.scrollTo(id, anchor: .center) } }
+            }
         }
     }
 }
@@ -152,38 +329,168 @@ struct ColumnView: View {
     @Environment(Store.self) private var store
     @Environment(DragState.self) private var drag
     let column: BoardColumn
+    /// Whether this is the column on show.
+    let active: Bool
+    /// Carried card that would land here if it were released now.
+    let incoming: Card?
+    let search: String
     @Binding var editing: Card?
     let onDrop: (Card) -> Void
+    let onDelete: (Card) -> Void
+    let onSubtask: (Card) -> Void
 
     @State private var title = ""
     @State private var labelID: Int?
-    @State private var parent: Card?
-    @State private var subtaskTitle = ""
-    @State private var doomed: Card?
+    /// Card slid aside to show one of its actions, and how far (right > 0 > left).
+    @State private var pull: (id: Int, x: CGFloat)?
+    @State private var pullStart: CGFloat?
+    @State private var frames = Frames()
+
+    /// Where the action stays open, and how far a pull has to go to run it on release.
+    private static let openWidth: CGFloat = 96
+    private static let commitWidth: CGFloat = 200
+
+    /// Row positions on screen. A plain class: they change on every scroll and nothing renders from them.
+    private final class Frames { var rows: [Int: CGRect] = [:] }
+
+    private enum Item: Identifiable {
+        case card(Card), slot(Card)
+        var id: String {
+            switch self {
+            case .card(let card): "\(card.id)"
+            case .slot: "slot"
+            }
+        }
+    }
+
+    /// The carried card, if it is being dragged over the column it comes from.
+    private var reordering: Card? {
+        guard active, search.isEmpty, let card = drag.card, card.columnId == column.id else { return nil }
+        return card
+    }
+
+    private func peers(of card: Card) -> [Card] {
+        column.tasks.filter { $0.parentTaskId == card.parentTaskId && $0.id != card.id }
+    }
+
+    /// The visible cards, with the drop preview inserted where the carried card would go.
+    private var items: [Item] {
+        var items = visible.map(Item.card)
+        guard let card = reordering, let slot = drag.slot else { return items }
+        let peers = peers(of: card)
+        let origin = column.tasks.filter { $0.parentTaskId == card.parentTaskId }.firstIndex { $0.id == card.id }
+        guard slot != origin, !peers.isEmpty else { return items }
+        let index: Int?
+        if slot < peers.count {
+            index = visible.firstIndex { $0.id == peers[slot].id }
+        } else {
+            let last = peers[peers.count - 1]
+            index = visible.lastIndex { $0.id == last.id || $0.parentTaskId == last.id }.map { $0 + 1 }
+        }
+        if let index { items.insert(.slot(card), at: index) }
+        return items
+    }
+
+    private func updateSlot() {
+        guard let card = reordering else { return }
+        var slot: Int?
+        for (index, peer) in peers(of: card).enumerated() {
+            let block = column.tasks.filter { $0.id == peer.id || $0.parentTaskId == peer.id }
+            let rects = block.compactMap { frames.rows[$0.id] }
+            guard let first = rects.first else { continue }
+            if drag.location.y < rects.reduce(first, { $0.union($1) }).midY {
+                slot = index
+                break
+            }
+            slot = index + 1
+        }
+        if let slot, slot != drag.slot {
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(.snappy(duration: 0.2)) { drag.slot = slot }
+        }
+    }
+
+    /// Matching cards, plus the parent of any matching subtask so it keeps its context.
+    private var visible: [Card] {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return column.tasks }
+        let hits = column.tasks.filter { card in
+            [card.title, card.notes, card.primaryLabel?.name].contains { $0?.localizedStandardContains(query) == true }
+        }
+        let ids = Set(hits.map(\.id) + hits.compactMap(\.parentTaskId))
+        return column.tasks.filter { ids.contains($0.id) }
+    }
 
     var body: some View {
-        List {
-            ForEach(column.tasks) { card in
-                row(card)
+        ScrollViewReader { proxy in
+            List {
+                if let incoming {
+                    preview(incoming)
+                }
+                ForEach(items) { item in
+                    switch item {
+                    case .card(let card): row(card)
+                    case .slot(let card): preview(card)
+                    }
+                }
+            }
+            // Plain, with the cards drawn by hand: a grouped list clips rows to its own, much
+            // rounder corners, and on iOS 27 loses a side margin on the first and last page.
+            .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 0)
+            .scrollContentBackground(.hidden)
+            .onChange(of: incoming?.id) { _, id in
+                if id != nil { withAnimation { proxy.scrollTo("incoming", anchor: .top) } }
             }
         }
+        .background(Color(.systemGroupedBackground))
         .scrollDisabled(drag.card != nil)
+        .onChange(of: drag.location) { updateSlot() }
+        .onChange(of: active) { _, active in
+            pull = nil
+            if !active, drag.card?.columnId == column.id { drag.slot = nil }
+        }
+        .onChange(of: drag.card?.id) { pull = nil }
         .safeAreaInset(edge: .bottom) { quickAdd }
         .refreshable { await store.reload() }
-        .alert("Nueva subtarea", isPresented: Binding(get: { parent != nil }, set: { if !$0 { parent = nil } }),
-               presenting: parent) { parent in
-            TextField("Título", text: $subtaskTitle)
-            Button("Crear") {
-                let title = subtaskTitle
-                Task { await store.addSubtask(title, to: parent) }
-            }
-            Button("Cancelar", role: .cancel) {}
+    }
+
+    private static let corner: CGFloat = 10
+
+    private func stripe(_ card: Card) -> Color {
+        card.primaryLabel.map { Color(hex: $0.color) } ?? .clear
+    }
+
+    /// How the carried card will look once dropped: at the top of this column, as a root task.
+    private func preview(_ card: Card) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(card.title)
+            if let label = card.primaryLabel { Chip(label: label) }
         }
-        .confirmationDialog("¿Eliminar la tarea?",
-                            isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } }),
-                            titleVisibility: .visible, presenting: doomed) { card in
-            Button("Eliminar", role: .destructive) { Task { await store.delete(card) } }
-        } message: { Text($0.title) }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(stripe(card).opacity(0.1))
+        .clipShape(RoundedRectangle(cornerRadius: Self.corner))
+        .overlay {
+            RoundedRectangle(cornerRadius: Self.corner)
+                .strokeBorder(Color(hex: "#cba6f7"), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+        }
+        .opacity(0.7)
+        .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 0, trailing: 16))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .id("incoming")
+    }
+
+    /// The root task right above `card`, if `card` can become its subtask.
+    private func nestTarget(_ card: Card) -> Card? {
+        guard card.parentTaskId == nil, let label = card.primaryLabel,
+              !column.tasks.contains(where: { $0.parentTaskId == card.id }) else { return nil }
+        let roots = column.tasks.filter { $0.parentTaskId == nil }
+        guard let index = roots.firstIndex(where: { $0.id == card.id }), index > 0,
+              roots[index - 1].primaryLabel?.id == label.id else { return nil }
+        return roots[index - 1]
     }
 
     private var quickAdd: some View {
@@ -229,8 +536,7 @@ struct ColumnView: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel(card.completed ? "Marcar pendiente" : "Marcar hecha")
             }
-            Button { editing = card } label: {
-                VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 6) {
                     Text(card.title)
                         .strikethrough(card.completed)
                         .foregroundStyle(.primary)
@@ -240,40 +546,141 @@ struct ColumnView: View {
                             Label(due, systemImage: "calendar").font(.caption).foregroundStyle(.secondary)
                         }
                     }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            // Not a Button: a Button wins over the long press.
+            .onTapGesture {
+                if pull != nil { withAnimation(.snappy) { pull = nil } } else { editing = card }
+            }
+            .accessibilityAddTraits(.isButton)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, card.parentTaskId == nil ? 12 : 10)
+        .background(Color(.secondarySystemGroupedBackground))
+        .overlay(alignment: .leading) { stripe(card).frame(width: 4) }
+        .clipShape(RoundedRectangle(cornerRadius: Self.corner))
+        .offset(x: pullDistance(card))
+        .background { actionBlock(card) }
+        .gesture(SwipePan(right: card.parentTaskId == nil || pullDistance(card) != 0) { state, x in
+            swipe(card, state, x)
+        })
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frames.rows[card.id] = $0 }
+        .onDisappear { frames.rows[card.id] = nil }
+        // Subtasks hug the task above them.
+        .listRowInsets(EdgeInsets(top: card.parentTaskId == nil ? 10 : 3,
+                                  leading: card.parentTaskId == nil ? 16 : 40, bottom: 0, trailing: 16))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .opacity(drag.card?.id == card.id ? 0.3 : 1)
+        .scaleEffect(drag.held?.id == card.id ? 1.03 : 1)
+        .animation(.snappy(duration: 0.2), value: drag.held?.id)
+        .gesture(LongPress { state, point in press(card, state, point) })
+    }
+
+    private func pullDistance(_ card: Card) -> CGFloat {
+        pull?.id == card.id ? pull?.x ?? 0 : 0
+    }
+
+    /// The action under the card: it fills whatever the card has uncovered.
+    @ViewBuilder private func actionBlock(_ card: Card) -> some View {
+        let x = pullDistance(card)
+        if x != 0 {
+            let nest = x > 0 && nestTarget(card) != nil
+            let (title, icon, color): (String, String, Color) = x < 0 ? ("Eliminar", "trash", .red)
+                : nest ? ("Hacer subtarea", "arrow.turn.down.right", .indigo) : ("Nueva subtarea", "plus", .teal)
+            Button {
+                run(card, x)
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: icon).font(.body.weight(.semibold))
+                    if card.parentTaskId == nil {
+                        Text(title).font(.caption2).multilineTextAlignment(.center)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .foregroundStyle(.white)
+                .frame(width: max(abs(x) - 6, 0))
+                .frame(maxHeight: .infinity)
+                .background(color, in: RoundedRectangle(cornerRadius: Self.corner))
+                .clipped()
             }
             .buttonStyle(.plain)
-        }
-        .padding(.leading, card.parentTaskId == nil ? 0 : 24)
-        .opacity(drag.card?.id == card.id ? 0.3 : 1)
-        .simultaneousGesture(carry(card), including: card.parentTaskId == nil ? .all : .none)
-        .swipeActions {
-            Button("Eliminar", systemImage: "trash") { doomed = card }.tint(.red)
-        }
-        .swipeActions(edge: .leading) {
-            if card.parentTaskId == nil {
-                Button("Subtarea", systemImage: "plus") { subtaskTitle = ""; parent = card }.tint(.teal)
-            }
+            .accessibilityLabel(title)
+            .frame(maxWidth: .infinity, alignment: x > 0 ? .leading : .trailing)
         }
     }
 
-    /// Long-press, then drag: the card follows the finger; letting go files it in the column on show.
-    private func carry(_ card: Card) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.35)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-            .onChanged { value in
-                guard case .second(true, let move?) = value else { return }
-                if drag.card == nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-                drag.card = card
-                drag.location = move.location
-            }
-            .onEnded { _ in
-                if let carried = drag.card { onDrop(carried) }
-                drag.card = nil
-            }
+    private func run(_ card: Card, _ x: CGFloat) {
+        withAnimation(.snappy) { pull = nil }
+        if x < 0 {
+            onDelete(card)
+        } else if let parent = nestTarget(card) {
+            Task { await store.nest(card, under: parent) }
+        } else if card.parentTaskId == nil {
+            onSubtask(card)
+        }
     }
+
+    private func swipe(_ card: Card, _ state: UIGestureRecognizer.State, _ translation: CGFloat) {
+        switch state {
+        case .began, .changed:
+            let start = pullStart ?? pullDistance(card)
+            pullStart = start
+            let x = min(max(start + translation, -260), card.parentTaskId == nil ? 260 : 0)
+            if abs(x) >= Self.commitWidth, abs(pullDistance(card)) < Self.commitWidth {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+            pull = (card.id, x)
+        case .ended, .cancelled, .failed:
+            pullStart = nil
+            let x = pullDistance(card)
+            if state == .ended, abs(x) >= Self.commitWidth {
+                run(card, x)
+            } else {
+                withAnimation(.snappy) {
+                    pull = abs(x) > Self.openWidth / 2 ? (card.id, x > 0 ? Self.openWidth : -Self.openWidth) : nil
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    /// Holding lifts the card. Released in place it opens the menu; moved, it is carried instead.
+    private func press(_ card: Card, _ state: UIGestureRecognizer.State, _ point: CGPoint) {
+        switch state {
+        case .began:
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            drag.origin = point
+            drag.held = card
+        case .changed:
+            let moved = hypot(point.x - drag.origin.x, point.y - drag.origin.y) > 12
+            if drag.card == nil, moved {
+                drag.held = nil
+                drag.slot = nil
+                drag.card = card
+            }
+            if drag.card != nil { drag.location = point }
+        case .ended:
+            if let carried = drag.card {
+                onDrop(carried)
+            } else if drag.held != nil {
+                drag.menu = card
+            }
+            drag.card = nil
+            drag.held = nil
+        case .cancelled, .failed:
+            drag.card = nil
+            drag.held = nil
+        default:
+            break
+        }
+    }
+}
+
+enum SettingsSheet: String, Identifiable {
+    case columns, labels, profile
+    var id: String { rawValue }
 }
 
 struct Chip: View {
