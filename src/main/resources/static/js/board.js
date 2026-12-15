@@ -79,6 +79,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const restoredBoardScroll = restoreBoardScroll();
   focusInitialMobileColumn(restoredBoardScroll);
   initStaleDoneCollapse();
+  reopenInlineSubtaskComposer();
+  startBoardSync();
 
   document.getElementById('btnCreateTask').addEventListener('click', openCreateModal);
   window.addEventListener('resize', syncBoardCentering);
@@ -1777,7 +1779,10 @@ function submitQuickAddSubtask(input, title, normalizedTitle, columnId, parentTa
       columnId,
       parentTaskId
     }))
-    .then(() => reloadPreservingScroll())
+    .then(() => {
+      sessionStorage.setItem(REOPEN_SUBTASK_KEY, String(parentTaskId));
+      reloadPreservingScroll();
+    })
     .catch(async error => {
       if (!labelId && error.status === 404) {
         const newLabelId = await promptCreateMissingLabel(title, window.KANDO.activeBoardId);
@@ -1788,6 +1793,21 @@ function submitQuickAddSubtask(input, title, normalizedTitle, columnId, parentTa
       }
       setQuickAddState(input, await extractApiErrorMessage(error, 'No he podido crear la subtarea.'));
     });
+}
+
+// The board reloads after creating a subtask; reopen the composer so several can be typed in a row.
+const REOPEN_SUBTASK_KEY = 'kando.reopenSubtaskComposer';
+
+function reopenInlineSubtaskComposer() {
+  const parentTaskId = sessionStorage.getItem(REOPEN_SUBTASK_KEY);
+  if (!parentTaskId) {
+    return;
+  }
+  sessionStorage.removeItem(REOPEN_SUBTASK_KEY);
+  const button = document.querySelector(`.task-add-subtask[data-task-id="${parentTaskId}"]`);
+  if (button) {
+    openInlineSubtaskComposer(button);
+  }
 }
 
 function openInlineSubtaskComposer(button) {
@@ -2156,6 +2176,44 @@ function bindMobileColumnScrollGate() {
   }
   syncHeaderCompactState();
   syncColumnAffordances();
+}
+
+/* ── Live sync: reload when another client (e.g. the iOS app) changes the board ── */
+const BOARD_SYNC_INTERVAL_MS = 5000;
+
+function startBoardSync() {
+  let baseline = null;
+  const poll = async () => {
+    if (document.hidden) {
+      return;
+    }
+    try {
+      const response = await fetch(`/api/boards/${window.KANDO.activeBoardId}`, { headers: { Accept: 'application/json' } });
+      if (!response.ok) {
+        return;
+      }
+      const snapshot = await response.text();
+      if (baseline === null) {
+        baseline = snapshot;
+      } else if (snapshot !== baseline && isSafeToSyncReload()) {
+        reloadPreservingScroll();
+      }
+    } catch (e) { /* offline or logged out: try again next tick */ }
+  };
+  window.setInterval(poll, BOARD_SYNC_INTERVAL_MS);
+  document.addEventListener('visibilitychange', poll);
+  poll();
+}
+
+// Never yank the page from under the user: skip while they are editing, dragging or have a dialog open.
+function isSafeToSyncReload() {
+  const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)
+    && document.activeElement.value;
+  const modalOpen = [...document.querySelectorAll('.modal-overlay')]
+    .some(modal => modal.style.display && modal.style.display !== 'none');
+  const dragging = document.querySelector('.sortable-chosen, .sortable-fallback');
+  const composing = document.querySelector('.quick-add-card[data-parent-task-id]');
+  return !typing && !modalOpen && !dragging && !composing && !document.querySelector('.board-edit-mode');
 }
 
 function reloadPreservingScroll() {

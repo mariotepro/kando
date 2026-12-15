@@ -167,9 +167,15 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
 - Al crear una tarea, la card nueva aparece con una **animación de entrada**: cae desde arriba, rebota levemente y muestra un breve glow púrpura
 - **Sugerencia de etiqueta inline**: al escribir `#` en el quick-add aparece un desplegable con las etiquetas que coinciden; se navega con `↑↓`, se acepta con `Enter` o `Tab`, se descarta con `Escape`; el clic también funciona
 
+### Sincronización web ↔ app
+
+- La web consulta el tablero activo cada 5 s (`startBoardSync` en `board.js`) y, si ha cambiado respecto a lo que muestra (p. ej. por un cambio desde la app iOS), recarga conservando el scroll
+- No recarga mientras haya un modal abierto, texto escrito en un campo, un arrastre en curso, un cajetín de subtarea abierto o el modo "Editar columnas"; tampoco con la pestaña en segundo plano (comprueba al volver)
+
 ### Scroll preservado en recarga
 
 - Al guardar, eliminar o añadir subtareas, el tablero **mantiene la posición de scroll** exacta (no vuelve al principio)
+- **Subtareas encadenadas**: al crear una subtarea con el cajetín inline de la tarjeta (Enter), el cajetín vuelve a abrirse con foco bajo la misma tarea para meter la siguiente sin tocar el ratón; Escape o salir del campo vacío lo cierra
 - Afecta a: guardar tarea (modal), eliminar tarea (card y modal), añadir subtarea inline, quick-add de tarea raíz
 
 ### Colapso de tareas antiguas en columnas "done"
@@ -227,9 +233,10 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
 
 - App nativa SwiftUI en `ios/`, contra el servidor Kando. Se entra con la dirección del servidor, usuario y contraseña (HTTP Basic sobre `/api/**`; la contraseña se guarda en el llavero). Fuera de la red local el servidor necesita HTTPS
 - Tableros (selector), columnas en páginas deslizables, arranque en `Hoy` si tiene tareas
-- Tareas: alta rápida con `#etiqueta` o selector, edición (título, notas, fecha límite, etiqueta, columna), "Mover a", borrar con confirmación
+- Tareas: alta rápida con `#etiqueta` o selector (cajetín fijo abajo del todo; la tarea nueva entra arriba de la columna), edición (título, notas, fecha límite, etiqueta, columna), borrar con confirmación
+- **Mover entre columnas**: mantener pulsada una tarjeta (solo tareas raíz) y arrastrarla; sigue al dedo como copia flotante. Si se mantiene cerca del borde izquierdo o derecho, la app cambia sola de columna cada 0,7 s; al soltar, la tarea queda arriba de la columna que se esté viendo. Es un gesto propio (pulsación larga + arrastre), no el drag & drop del sistema: este se cancelaba al cambiar de página. Las columnas son un scroll horizontal paginado que mantiene todas las páginas vivas, para que la tarjeta arrastrada no desaparezca al cambiar de columna. Mientras se arrastra se desactiva el scroll y no se refresca en segundo plano. Ya no hay arrastre sobre las pestañas ni menú contextual: al coincidir con la pulsación larga, se retiró. Borrar y añadir subtarea siguen en los gestos de deslizar la fila
 - Subtareas: crear (swipe o menú de la tarjeta) y marcar como hechas
-- Se refresca al volver a primer plano y tirando hacia abajo
+- Se refresca al volver a primer plano, tirando hacia abajo y **cada 5 s en segundo plano silencioso**, así que los cambios hechos en la web aparecen solos
 - Solo en la web: gestión de tableros, columnas y etiquetas, historial, perfil, exportación, ordenar, reordenar arrastrando y colapso de tareas antiguas hechas
 - Con firma gratuita de Apple la app caduca a los 7 días y hay que reinstalarla desde Xcode
 

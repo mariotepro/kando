@@ -1,18 +1,18 @@
 import Foundation
 import Security
 
-struct Board: Decodable, Identifiable, Hashable {
+struct Board: Decodable, Equatable, Identifiable, Hashable {
     let id: Int
     let name: String
 }
 
-struct Tag: Decodable, Identifiable, Hashable {
+struct Tag: Decodable, Equatable, Identifiable, Hashable {
     let id: Int
     let name: String
     let color: String
 }
 
-struct Card: Decodable, Identifiable {
+struct Card: Decodable, Equatable, Identifiable {
     let id: Int
     var title: String
     var notes: String?
@@ -23,14 +23,14 @@ struct Card: Decodable, Identifiable {
     var primaryLabel: Tag?
 }
 
-struct BoardColumn: Decodable, Identifiable {
+struct BoardColumn: Decodable, Equatable, Identifiable {
     let id: Int
     let name: String
     let done: Bool
     let tasks: [Card]
 }
 
-struct Snapshot: Decodable {
+struct Snapshot: Decodable, Equatable {
     let board: Board
     let columns: [BoardColumn]
     let labels: [Tag]
