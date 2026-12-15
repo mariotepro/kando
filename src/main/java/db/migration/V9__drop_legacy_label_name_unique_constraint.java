@@ -16,9 +16,18 @@ import java.sql.Statement;
  * column constraint. Looking it up via {@code information_schema}, which both databases expose
  * identically, avoids hardcoding either name.
  */
+// Class name must match Flyway's V{version}__{description} convention, which it parses this
+// name against to resolve the migration's version and description — a PascalCase name would
+// break migration discovery, so the S101 naming-convention warning doesn't apply here.
+@SuppressWarnings("java:S101")
 public class V9__drop_legacy_label_name_unique_constraint extends BaseJavaMigration {
 
+    // S2077 flags the dynamic ALTER TABLE below unconditionally (it doesn't do taint analysis,
+    // see the rule's own description) even though constraintName is read-only database metadata
+    // that gets validated as a plain identifier before use, not attacker-controlled input.
+    // Identifiers can't be bound as PreparedStatement parameters, which is why it's interpolated.
     @Override
+    @SuppressWarnings("java:S2077")
     public void migrate(Context context) throws Exception {
         String constraintName = null;
         try (PreparedStatement statement = context.getConnection().prepareStatement(
@@ -31,12 +40,16 @@ public class V9__drop_legacy_label_name_unique_constraint extends BaseJavaMigrat
             }
         }
 
-        if (constraintName == null) {
+        // constraintName comes from information_schema (database metadata, not user input), but
+        // identifiers can't be bound as PreparedStatement parameters, so it's interpolated below —
+        // validate it looks like a plain SQL identifier first as defense in depth.
+        if (constraintName == null || !constraintName.matches("\\w+")) {
             return;
         }
 
+        String dropConstraintSql = "alter table label drop constraint \"" + constraintName + "\"";
         try (Statement statement = context.getConnection().createStatement()) {
-            statement.execute("alter table label drop constraint \"" + constraintName + "\"");
+            statement.execute(dropConstraintSql);
         }
     }
 }
