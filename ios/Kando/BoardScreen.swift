@@ -117,6 +117,8 @@ struct BoardScreen: View {
     @State private var parent: Card?
     @State private var subtaskTitle = ""
     @State private var doomed: Card?
+    @State private var creatingBoard = false
+    @State private var boardName = ""
 
     private static let edgeWidth: CGFloat = 56
 
@@ -170,6 +172,14 @@ struct BoardScreen: View {
                 }
                 Button("Cancelar", role: .cancel) {}
             }
+            .alert("Nuevo tablero", isPresented: $creatingBoard) {
+                TextField("Nombre", text: $boardName)
+                Button("Crear") {
+                    let name = boardName
+                    Task { await store.createBoard(name) }
+                }
+                Button("Cancelar", role: .cancel) {}
+            }
             .sheet(item: $sheet) { sheet in
                 switch sheet {
                 case .columns: ColumnsSettings()
@@ -180,6 +190,12 @@ struct BoardScreen: View {
             .navigationTitle(store.snapshot?.board.name ?? "Kando")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
+            .toolbarTitleMenu {
+                @Bindable var store = store
+                Picker("Tablero", selection: $store.boardID) {
+                    ForEach(store.boards) { Text($0.name).tag(Optional($0.id)) }
+                }
+            }
             .sheet(item: $editing) { card in
                 CardEditor(card: card)
             }
@@ -239,11 +255,10 @@ struct BoardScreen: View {
 
     private var optionsMenu: some View {
         Menu("Opciones", systemImage: "ellipsis") {
-            @Bindable var store = store
-            Picker("Tablero", systemImage: "rectangle.stack", selection: $store.boardID) {
-                ForEach(store.boards) { Text($0.name).tag(Optional($0.id)) }
+            Button("Nuevo tablero", systemImage: "plus") {
+                boardName = ""
+                creatingBoard = true
             }
-            .pickerStyle(.menu)
             Divider()
             Button("Columnas", systemImage: "rectangle.split.3x1") { sheet = .columns }
             Button("Etiquetas", systemImage: "tag") { sheet = .labels }

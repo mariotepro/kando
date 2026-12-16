@@ -67,6 +67,16 @@ final class Store {
         }
     }
 
+    /// Creates a board and switches to it. The server gives it the default columns.
+    func createBoard(_ name: String) async {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        await perform { api in
+            let data = try await api.send("POST", "api/boards", ["name": name])
+            boardID = try JSONDecoder().decode(Board.self, from: data).id
+        }
+    }
+
     func moveTask(id: Int, to column: Int) async {
         guard let card = snapshot?.columns.flatMap(\.tasks).first(where: { $0.id == id }),
               card.columnId != column else { return }
