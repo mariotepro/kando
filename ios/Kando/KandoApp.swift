@@ -4,14 +4,19 @@ import SwiftUI
 struct KandoApp: App {
     @State private var store = Store()
 
+    init() {
+        let bar = UINavigationBar.appearance()
+        bar.titleTextAttributes = [.font: Typeface.display(20, .headline)]
+        bar.largeTitleTextAttributes = [.font: Typeface.display(36, .largeTitle, medium: false)]
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
                 if store.api == nil { LoginView() } else { BoardScreen() }
             }
             .environment(store)
-            .preferredColorScheme(.dark)
-            .tint(Color(hex: "#cba6f7"))
+            .tint(Theme.tint)
             .alert("Kando", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
                 Button("Aceptar", role: .cancel) {}
             } message: {
@@ -33,27 +38,46 @@ struct LoginView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    HStack(spacing: 12) {
+                        Text("◈").font(.largeTitle).accessibilityHidden(true)
+                        Text("kando").font(Font(Typeface.display(48, .largeTitle)))
+                    }
+                    .foregroundStyle(Theme.ink)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+                    .listRowBackground(Color.clear)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
                 Section("Servidor") {
                     TextField("kando.midominio.com", text: $server)
                         .keyboardType(.URL)
                         .textContentType(.URL)
                 }
+                .listRowBackground(Theme.surface)
                 Section("Cuenta") {
                     TextField("Usuario", text: $user).textContentType(.username)
                     SecureField("Contraseña", text: $password).textContentType(.password)
                 }
-                Button("Entrar") {
+                .listRowBackground(Theme.surface)
+                Button {
                     busy = true
                     Task {
                         await store.login(server: server, user: user, password: password)
                         busy = false
                     }
+                } label: {
+                    Text("Entrar").fontWeight(.medium).frame(maxWidth: .infinity, minHeight: 34)
                 }
+                .buttonStyle(.borderedProminent)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
                 .disabled(busy || server.isEmpty || user.isEmpty || password.isEmpty)
             }
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .navigationTitle("◈ Kando")
+            .paperBackground()
             .onAppear { server = savedServer; user = savedUser }
         }
     }

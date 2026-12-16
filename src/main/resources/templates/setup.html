@@ -5,20 +5,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
     <title>Kando — Configuración de base de datos</title>
     <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}"/>
-    <link rel="preconnect" href="https://fonts.googleapis.com"/>
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="crossorigin"/>
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+    <meta name="theme-color" content="#f4f6f8"/>
     <script>
-        (function() {
-            try {
-                var theme = localStorage.getItem('kando_theme');
-                document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
-            } catch (error) {
-                document.documentElement.dataset.theme = 'dark';
-            }
+        (function () {
+            var media = matchMedia('(prefers-color-scheme: dark)');
+            window.applyKandoTheme = function (choice) {
+                if (choice) {
+                    try { localStorage.setItem('kando_theme', choice); } catch (e) { /* sin almacenamiento */ }
+                }
+                var pref = choice;
+                try { pref = pref || localStorage.getItem('kando_theme'); } catch (e) { /* sin almacenamiento */ }
+                if (pref !== 'light' && pref !== 'dark') pref = 'auto';
+                var dark = pref === 'dark' || (pref === 'auto' && media.matches);
+                var root = document.documentElement;
+                root.dataset.theme = dark ? 'dark' : 'light';
+                root.dataset.themeChoice = pref;
+                document.querySelector('meta[name=theme-color]').content = dark ? '#1d2125' : '#f4f6f8';
+                document.querySelectorAll('.theme-toggle-btn').forEach(function (b) {
+                    b.setAttribute('aria-pressed', String(b.dataset.themeValue === pref));
+                });
+            };
+            applyKandoTheme();
+            media.addEventListener('change', function () { applyKandoTheme(); });
+            document.addEventListener('DOMContentLoaded', function () { applyKandoTheme(); });
         }());
     </script>
-    <link rel="stylesheet" th:href="@{/css/main.css(v='20260605c')}"/>
+    <link rel="stylesheet" th:href="@{/css/main.css(v='20261216dark')}"/>
 </head>
 <body class="auth-body">
 

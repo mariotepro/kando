@@ -6,20 +6,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
     <title>Kando</title>
     <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}"/>
-    <link rel="preconnect" href="https://fonts.googleapis.com"/>
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="crossorigin"/>
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+    <meta name="theme-color" content="#f4f6f8"/>
     <script>
-        (function() {
-            try {
-                var theme = localStorage.getItem('kando_theme');
-                document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
-            } catch (error) {
-                document.documentElement.dataset.theme = 'dark';
-            }
+        (function () {
+            var media = matchMedia('(prefers-color-scheme: dark)');
+            window.applyKandoTheme = function (choice) {
+                if (choice) {
+                    try { localStorage.setItem('kando_theme', choice); } catch (e) { /* sin almacenamiento */ }
+                }
+                var pref = choice;
+                try { pref = pref || localStorage.getItem('kando_theme'); } catch (e) { /* sin almacenamiento */ }
+                if (pref !== 'light' && pref !== 'dark') pref = 'auto';
+                var dark = pref === 'dark' || (pref === 'auto' && media.matches);
+                var root = document.documentElement;
+                root.dataset.theme = dark ? 'dark' : 'light';
+                root.dataset.themeChoice = pref;
+                document.querySelector('meta[name=theme-color]').content = dark ? '#1d2125' : '#f4f6f8';
+                document.querySelectorAll('.theme-toggle-btn').forEach(function (b) {
+                    b.setAttribute('aria-pressed', String(b.dataset.themeValue === pref));
+                });
+            };
+            applyKandoTheme();
+            media.addEventListener('change', function () { applyKandoTheme(); });
+            document.addEventListener('DOMContentLoaded', function () { applyKandoTheme(); });
         }());
     </script>
-    <link rel="stylesheet" th:href="@{/css/main.css(v='20260609al')}"/>
+    <link rel="stylesheet" th:href="@{/css/main.css(v='20261216dark')}"/>
 </head>
 <body class="app-body">
 
@@ -50,7 +62,7 @@
                     <circle cx="11" cy="11" r="7"></circle>
                     <path d="m20 20-3.5-3.5"></path>
                 </svg>
-                <input type="text" id="boardSearchInput" placeholder="Buscar por título" autocomplete="off"/>
+                <input type="text" id="boardSearchInput" placeholder="Buscar por título" aria-label="Buscar por título" autocomplete="off"/>
                 <button class="board-filter-clear" id="boardSearchClearBtn" type="button" title="Quitar búsqueda" aria-label="Quitar búsqueda" hidden>×</button>
             </label>
             <div class="board-label-filter" id="boardLabelFilter">
@@ -70,8 +82,47 @@
         </div>
     </div>
     <div class="navbar-actions">
+        <button class="btn btn-ghost btn-sm" id="btnResetColumnWidths" style="display:none" onclick="resetColumnWidths()">Restablecer anchos</button>
+        <button class="btn btn-ghost btn-sm" id="btnEditModeDone" style="display:none" onclick="toggleEditMode()">✓ Listo</button>
+        <button class="btn btn-primary btn-sm" id="btnCreateTask" aria-label="Crear tarea">+ Crear</button>
+        <div class="profile-menu-wrap" id="profileMenuWrap">
+            <button class="profile-avatar-btn" id="profileAvatarBtn"
+                    th:style="'background:' + ${userProfile.avatarColor}"
+                    title="Perfil" aria-label="Menú de perfil">
+                <span th:text="${userProfile.initials}">M</span>
+            </button>
+            <div class="profile-dropdown" id="profileDropdown" style="display:none">
+                <div class="profile-dropdown-header">
+                    <strong th:text="${userProfile.effectiveName}">Mario</strong>
+                    <span class="profile-email" th:text="${userProfile.email != null ? userProfile.email : ''}"></span>
+                </div>
+                <div class="profile-dropdown-divider"></div>
+                <div class="theme-toggle" role="group" aria-label="Tema">
+                    <button class="theme-toggle-btn" type="button" data-theme-value="light" aria-pressed="false" onclick="applyKandoTheme('light')">Claro</button>
+                    <button class="theme-toggle-btn" type="button" data-theme-value="dark" aria-pressed="false" onclick="applyKandoTheme('dark')">Oscuro</button>
+                    <button class="theme-toggle-btn" type="button" data-theme-value="auto" aria-pressed="false" onclick="applyKandoTheme('auto')">Auto</button>
+                </div>
+                <div class="profile-dropdown-divider"></div>
+                <button class="profile-dropdown-item" type="button" onclick="openProfileModal(); closeProfileDropdown()">Editar perfil</button>
+                <button class="profile-dropdown-item" type="button" onclick="openLabelsModal(); closeProfileDropdown()">Etiquetas</button>
+                <a th:href="@{/export/md(boardId=${activeBoard.id})}" class="profile-dropdown-item">Exportar MD</a>
+                <button class="profile-dropdown-item" type="button" id="btnEditMode" onclick="toggleEditMode(); closeProfileDropdown()">Editar columnas</button>
+                <a th:href="@{/api-docs/ui}" target="_blank" rel="noopener" class="profile-dropdown-item">API</a>
+                <div class="profile-dropdown-divider"></div>
+                <button class="profile-dropdown-item" type="button" onclick="openVersionModal(); closeProfileDropdown()">Acerca de</button>
+                <form th:action="@{/logout}" method="post">
+                    <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}"/>
+                    <button type="submit" class="profile-dropdown-item profile-dropdown-item-danger">Cerrar sesión</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</nav>
+
+<!-- ── Board ───────────────────────────────────────────────────────────────── -->
+<header class="board-head">
         <div class="board-menu-wrap" id="boardMenuWrap">
-            <button class="btn btn-ghost btn-sm board-switcher-btn" id="boardSwitcherBtn" type="button" aria-haspopup="true" aria-expanded="false">
+            <button class="board-switcher-btn" id="boardSwitcherBtn" type="button" aria-haspopup="true" aria-expanded="false">
                 <span class="board-switcher-name" id="boardSwitcherName" th:text="${activeBoard.name}">Tablero</span>
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="6 9 12 15 18 9"></polyline>
@@ -106,46 +157,8 @@
                 <button class="board-switcher-new" type="button" onclick="createBoard()">+ Nuevo tablero</button>
             </div>
         </div>
-        <button class="btn btn-ghost btn-sm" id="btnResetColumnWidths" style="display:none" onclick="resetColumnWidths()">Restablecer anchos</button>
-        <button class="btn btn-ghost btn-sm" id="btnEditModeDone" style="display:none" onclick="toggleEditMode()">✓ Listo</button>
-        <button class="btn btn-primary btn-sm" id="btnCreateTask">+ Crear</button>
-        <div class="profile-menu-wrap" id="profileMenuWrap">
-            <button class="profile-avatar-btn" id="profileAvatarBtn"
-                    th:style="'background:' + ${userProfile.avatarColor}"
-                    title="Perfil">
-                <span th:text="${userProfile.initials}">M</span>
-            </button>
-            <div class="profile-dropdown" id="profileDropdown" style="display:none">
-                <div class="profile-dropdown-header">
-                    <strong th:text="${userProfile.effectiveName}">Mario</strong>
-                    <span class="profile-email" th:text="${userProfile.email != null ? userProfile.email : ''}"></span>
-                </div>
-                <div class="profile-dropdown-divider"></div>
-                <div class="profile-dropdown-group">
-                    <span class="profile-dropdown-label">Apariencia</span>
-                    <div class="theme-toggle" role="group" aria-label="Cambiar tema">
-                        <button class="theme-toggle-btn" type="button" data-theme-value="light" aria-pressed="false">Dia</button>
-                        <button class="theme-toggle-btn" type="button" data-theme-value="dark" aria-pressed="true">Noche</button>
-                    </div>
-                </div>
-                <div class="profile-dropdown-divider"></div>
-                <button class="profile-dropdown-item" type="button" onclick="openProfileModal(); closeProfileDropdown()">Editar perfil</button>
-                <button class="profile-dropdown-item" type="button" onclick="openLabelsModal(); closeProfileDropdown()">Etiquetas</button>
-                <a th:href="@{/export/md(boardId=${activeBoard.id})}" class="profile-dropdown-item">Exportar MD</a>
-                <button class="profile-dropdown-item" type="button" id="btnEditMode" onclick="toggleEditMode(); closeProfileDropdown()">Editar columnas</button>
-                <a th:href="@{/api-docs/ui}" target="_blank" rel="noopener" class="profile-dropdown-item">API</a>
-                <div class="profile-dropdown-divider"></div>
-                <button class="profile-dropdown-item" type="button" onclick="openVersionModal(); closeProfileDropdown()">Acerca de</button>
-                <form th:action="@{/logout}" method="post">
-                    <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}"/>
-                    <button type="submit" class="profile-dropdown-item profile-dropdown-item-danger">Cerrar sesión</button>
-                </form>
-            </div>
-        </div>
-    </div>
-</nav>
+</header>
 
-<!-- ── Board ───────────────────────────────────────────────────────────────── -->
 <main class="board-shell">
     <div class="board-wrapper">
         <div class="board" id="board">
@@ -194,7 +207,7 @@
                                class="quick-add-input"
                                th:id="|quick-add-${col.id}|"
                                th:data-col-id="${col.id}"
-                               placeholder="Nueva tarea"
+                               placeholder="Nueva tarea" aria-label="Nueva tarea"
                                autocomplete="off"/>
                         <span class="quick-add-feedback" aria-live="polite"></span>
                     </div>
@@ -206,7 +219,7 @@
                          th:data-parent-task-id="${task.parentTaskId}"
                          th:data-column-id="${col.id}"
                          th:attr="data-label-id=${task.primaryLabel != null ? task.primaryLabel.id : ''},data-completed=${task.completed},data-done-stale=${staleDoneTaskIds.contains(task.id) ? 'true' : null}"
-                         th:style="${task.accentColor != null} ? |border-left: 4px solid ${task.accentColor};| : ''"
+                         th:style="${task.accentColor != null} ? |--stripe: ${task.accentColor};| : ''"
                          role="button"
                          tabindex="0">
                         <div class="task-main">
@@ -225,9 +238,9 @@
                         <div th:if="${(task.primaryLabel != null and !task.subtask) or task.dueDate != null}" class="task-meta">
                             <span th:if="${task.primaryLabel != null and !task.subtask}"
                                   class="label-chip"
-                                  th:style="'background:' + ${task.primaryLabel.color} + '2b; color:' + ${task.primaryLabel.color} + '; border-color:' + ${task.primaryLabel.color} + '40'"
                                   th:text="${task.primaryLabel.name}">tag</span>
                             <span th:if="${task.dueDate != null}" class="due-date"
+                                  th:attr="data-due=${col.done or task.completed ? null : (task.dueDate.isBefore(#temporals.createToday()) ? 'late' : (task.dueDate.isEqual(#temporals.createToday()) ? 'today' : null))}"
                                   th:text="${#temporals.format(task.dueDate,'dd MMM')}">01 Ene</span>
                         </div>
                         <button th:if="${!task.subtask}"
@@ -258,6 +271,11 @@
             </div>
         </div>
     </div>
+    <div class="board-no-results" id="boardNoResults" role="status" hidden>
+        <strong>Sin resultados</strong>
+        <span>Ninguna tarea de este tablero coincide con los filtros.</span>
+        <div><button class="btn btn-ghost btn-sm" type="button" onclick="clearBoardFilters()">Quitar filtros</button></div>
+    </div>
     <div class="board-mobile-edge-indicator board-mobile-edge-indicator-left" aria-hidden="true">
         <span>‹</span>
     </div>
@@ -268,14 +286,14 @@
 
 <!-- ── Input modal (columnas) ───────────────────────────────────────────────── -->
 <div class="modal-overlay" id="inputModal" style="display:none" onclick="inputModalOutsideClick(event)">
-    <div class="modal modal-input">
+    <div class="modal modal-input" role="dialog" aria-modal="true" aria-labelledby="inputModalTitle">
         <div class="modal-header">
             <h2 id="inputModalTitle">Nombre de la columna</h2>
-            <button class="btn btn-icon" type="button" onclick="cancelInputModal()">✕</button>
+            <button class="btn btn-icon" type="button" aria-label="Cerrar" onclick="cancelInputModal()">✕</button>
         </div>
         <div class="modal-body">
             <div class="field">
-                <input type="text" id="inputModalField" maxlength="128" autocomplete="off"/>
+                <input type="text" id="inputModalField" aria-labelledby="inputModalTitle" maxlength="128" autocomplete="off"/>
             </div>
         </div>
         <div class="modal-footer" style="justify-content:flex-end">
@@ -287,13 +305,12 @@
 
 <!-- ── Version modal ────────────────────────────────────────────────────────── -->
 <div class="modal-overlay" id="versionModal" style="display:none" onclick="closeVersionModalOutside(event)">
-    <div class="modal modal-version">
+    <div class="modal modal-version" role="dialog" aria-modal="true" aria-labelledby="versionModalTitle">
         <div class="modal-header">
             <div>
-                <p class="modal-eyebrow">Información</p>
-                <h2>Kando</h2>
+                <h2 id="versionModalTitle">Kando</h2>
             </div>
-            <button class="btn btn-icon" type="button" onclick="closeVersionModal()">✕</button>
+            <button class="btn btn-icon" type="button" aria-label="Cerrar" onclick="closeVersionModal()">✕</button>
         </div>
         <div class="modal-body modal-body-version">
             <div class="version-logo">
@@ -310,13 +327,12 @@
 
 <!-- ── Task modal ──────────────────────────────────────────────────────────── -->
 <div class="modal-overlay" id="taskModal" style="display:none" onclick="closeModalOutside(event)">
-    <div class="modal modal-task">
+    <div class="modal modal-task" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
         <div class="modal-header">
             <div>
-                <p class="modal-eyebrow">Detalle de tarea</p>
                 <h2 id="modalTitle">Tarea</h2>
             </div>
-            <button class="btn btn-icon" type="button" onclick="closeModal()">✕</button>
+            <button class="btn btn-icon" type="button" aria-label="Cerrar" onclick="closeModal()">✕</button>
         </div>
         <div class="modal-tab-strip" id="modalTabStrip" style="display:none">
             <button class="modal-tab active" id="tabBtnDetails" type="button" onclick="switchModalTab('details')">Detalles</button>
@@ -324,15 +340,15 @@
         </div>
         <div class="modal-body" id="modalBodyDetails">
             <div class="field">
-                <label>Título</label>
+                <label for="modalTaskTitle">Título</label>
                 <input type="text" id="modalTaskTitle" maxlength="512"/>
             </div>
             <div class="field">
-                <label>Notas</label>
+                <label for="modalTaskNotes">Notas</label>
                 <textarea id="modalTaskNotes" rows="4" placeholder="Notas…"></textarea>
             </div>
             <div class="field">
-                <label>Fecha límite</label>
+                <label for="modalTaskDue">Fecha límite</label>
                 <input type="date" id="modalTaskDue"/>
             </div>
             <div class="field cpicker-field">
@@ -369,7 +385,7 @@
                 <label>Subtareas</label>
                 <div class="modal-subtasks-list" id="modalSubtasksList"></div>
                 <div class="modal-subtask-add-row">
-                    <input type="text" class="modal-subtask-add-input" id="modalSubtaskAddInput" placeholder="Nueva subtarea" autocomplete="off"/>
+                    <input type="text" class="modal-subtask-add-input" id="modalSubtaskAddInput" placeholder="Nueva subtarea" aria-label="Nueva subtarea" autocomplete="off"/>
                 </div>
                 <span class="modal-subtask-add-feedback" id="modalSubtaskAddFeedback" aria-live="polite"></span>
                 <div class="modal-adopt-wrap" id="modalAdoptWrap">
@@ -398,10 +414,9 @@
     <div class="modal modal-confirm" role="dialog" aria-modal="true" aria-labelledby="deleteTaskModalTitle">
         <div class="modal-header">
             <div>
-                <p class="modal-eyebrow">Confirmación</p>
                 <h2 id="deleteTaskModalTitle">Eliminar tarea</h2>
             </div>
-            <button class="btn btn-icon" type="button" onclick="closeDeleteTaskModal()">✕</button>
+            <button class="btn btn-icon" type="button" aria-label="Cerrar" onclick="closeDeleteTaskModal()">✕</button>
         </div>
         <div class="modal-body">
             <p class="modal-confirm-copy">Esta acción eliminará la tarea del tablero. No se puede deshacer.</p>
@@ -418,10 +433,9 @@
     <div class="modal modal-confirm" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
         <div class="modal-header">
             <div>
-                <p class="modal-eyebrow">Confirmación</p>
                 <h2 id="confirmModalTitle">Confirmar</h2>
             </div>
-            <button class="btn btn-icon" type="button" onclick="cancelConfirmModal()">✕</button>
+            <button class="btn btn-icon" type="button" aria-label="Cerrar" onclick="cancelConfirmModal()">✕</button>
         </div>
         <div class="modal-body">
             <p class="modal-confirm-copy" id="confirmModalCopy"></p>
@@ -438,10 +452,9 @@
     <div class="modal modal-confirm" role="dialog" aria-modal="true" aria-labelledby="createLabelModalTitle">
         <div class="modal-header">
             <div>
-                <p class="modal-eyebrow">Nueva etiqueta</p>
                 <h2 id="createLabelModalTitle">Crear etiqueta</h2>
             </div>
-            <button class="btn btn-icon" type="button" onclick="cancelCreateLabelModal()">✕</button>
+            <button class="btn btn-icon" type="button" aria-label="Cerrar" onclick="cancelCreateLabelModal()">✕</button>
         </div>
         <div class="modal-body">
             <p class="modal-confirm-copy" id="createLabelModalCopy"></p>
@@ -463,10 +476,9 @@
     <div class="modal modal-confirm" role="dialog" aria-modal="true" aria-labelledby="alertModalTitle">
         <div class="modal-header">
             <div>
-                <p class="modal-eyebrow">Aviso</p>
                 <h2 id="alertModalTitle">Aviso</h2>
             </div>
-            <button class="btn btn-icon" type="button" onclick="closeAlertModal()">✕</button>
+            <button class="btn btn-icon" type="button" aria-label="Cerrar" onclick="closeAlertModal()">✕</button>
         </div>
         <div class="modal-body">
             <p class="modal-confirm-copy" id="alertModalCopy"></p>
@@ -479,13 +491,12 @@
 
 <!-- ── Labels modal ─────────────────────────────────────────────────────────── -->
 <div class="modal-overlay" id="labelsModal" style="display:none" onclick="closeLabelsModalOutside(event)">
-    <div class="modal modal-labels">
+    <div class="modal modal-labels" role="dialog" aria-modal="true" aria-labelledby="labelsModalTitle">
         <div class="modal-header">
             <div>
-                <p class="modal-eyebrow">Gestión</p>
-                <h2>Etiquetas</h2>
+                <h2 id="labelsModalTitle">Etiquetas</h2>
             </div>
-            <button class="btn btn-icon" type="button" onclick="closeLabelsModal()">✕</button>
+            <button class="btn btn-icon" type="button" aria-label="Cerrar" onclick="closeLabelsModal()">✕</button>
         </div>
         <div class="modal-body modal-body-labels">
             <div class="labels-grid" id="labelsModalGrid"></div>
@@ -495,13 +506,12 @@
 
 <!-- ── Profile modal ────────────────────────────────────────────────────────── -->
 <div class="modal-overlay" id="profileModal" style="display:none" onclick="closeProfileModalOutside(event)">
-    <div class="modal modal-profile">
+    <div class="modal modal-profile" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle">
         <div class="modal-header">
             <div>
-                <p class="modal-eyebrow">Cuenta</p>
-                <h2>Editar perfil</h2>
+                <h2 id="profileModalTitle">Editar perfil</h2>
             </div>
-            <button class="btn btn-icon" type="button" onclick="closeProfileModal()">✕</button>
+            <button class="btn btn-icon" type="button" aria-label="Cerrar" onclick="closeProfileModal()">✕</button>
         </div>
         <div class="modal-body">
             <div class="field profile-avatar-field">
@@ -514,26 +524,26 @@
                 </div>
             </div>
             <div class="field">
-                <label>Nombre visible</label>
+                <label for="profileDisplayName">Nombre visible</label>
                 <input type="text" id="profileDisplayName" maxlength="128" placeholder="Tu nombre…"/>
             </div>
             <div class="field">
-                <label>Login (nombre de usuario)</label>
+                <label for="profileUsername">Login (nombre de usuario)</label>
                 <input type="text" id="profileUsername" maxlength="64" autocomplete="username"/>
                 <p class="field-help" id="profileUsernameHelp"></p>
             </div>
             <div class="field">
-                <label>Email</label>
+                <label for="profileEmail">Email</label>
                 <input type="email" id="profileEmail" maxlength="256" placeholder="opcional"/>
             </div>
             <div class="profile-password-section">
                 <p class="profile-section-label">Cambiar contraseña</p>
                 <div class="field">
-                    <label>Contraseña actual</label>
+                    <label for="profileCurrentPwd">Contraseña actual</label>
                     <input type="password" id="profileCurrentPwd" autocomplete="current-password"/>
                 </div>
                 <div class="field">
-                    <label>Nueva contraseña</label>
+                    <label for="profileNewPwd">Nueva contraseña</label>
                     <input type="password" id="profileNewPwd" autocomplete="new-password"/>
                     <div class="pwd-strength" id="pwdStrength" style="display:none">
                         <span class="pwd-req" id="pwdLen">8+ caracteres</span>
@@ -543,7 +553,7 @@
                     </div>
                 </div>
                 <div class="field">
-                    <label>Confirmar nueva contraseña</label>
+                    <label for="profileConfirmPwd">Confirmar nueva contraseña</label>
                     <input type="password" id="profileConfirmPwd" autocomplete="new-password"/>
                 </div>
             </div>
@@ -573,6 +583,6 @@
     };
 </script>
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
-<script th:src="@{/js/board.js(v='20260609al')}"></script>
+<script th:src="@{/js/board.js(v='20261216sync')}"></script>
 </body>
 </html>

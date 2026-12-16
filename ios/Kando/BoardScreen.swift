@@ -10,6 +10,10 @@ import SwiftUI
     /// Card whose menu has to open now.
     var menu: Card?
     var origin = CGPoint.zero
+    /// Where the card was on screen when the press began, so its copy has its size and stays
+    /// under the finger by the same point it was grabbed.
+    var frame = CGRect.zero
+    var columnDone = false
     /// Where the carried card would go among its siblings, while it is over its own column.
     var slot: Int?
 }
@@ -117,6 +121,8 @@ struct BoardScreen: View {
     @State private var parent: Card?
     @State private var subtaskTitle = ""
     @State private var doomed: Card?
+    @State private var creatingBoard = false
+    @State private var boardName = ""
 
     private static let edgeWidth: CGFloat = 56
 
@@ -151,12 +157,12 @@ struct BoardScreen: View {
                         .overlay(alignment: .bottom) { QuickAdd(columnID: $columnID) }
                     }
                 } else {
-                    ProgressView()
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+            .background(Theme.paper)
             .environment(drag)
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { boardFrame = $0 }
-            .overlay { ghost }
             .overlay {
                 MenuPresenter(point: drag.origin, menu: drag.menu.map(menu(for:))) { drag.menu = nil }
                     .ignoresSafeArea()
@@ -170,6 +176,14 @@ struct BoardScreen: View {
                 }
                 Button("Cancelar", role: .cancel) {}
             }
+            .alert("Nuevo tablero", isPresented: $creatingBoard) {
+                TextField("Nombre", text: $boardName)
+                Button("Crear") {
+                    let name = boardName
+                    Task { await store.createBoard(name) }
+                }
+                Button("Cancelar", role: .cancel) {}
+            }
             .sheet(item: $sheet) { sheet in
                 switch sheet {
                 case .columns: ColumnsSettings()
@@ -180,10 +194,18 @@ struct BoardScreen: View {
             .navigationTitle(store.snapshot?.board.name ?? "Kando")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
+            .toolbarTitleMenu {
+                @Bindable var store = store
+                Picker("Tablero", selection: $store.boardID) {
+                    ForEach(store.boards) { Text($0.name).tag(Optional($0.id)) }
+                }
+            }
             .sheet(item: $editing) { card in
                 CardEditor(card: card)
             }
         }
+        // On the stack and not inside it: the navigation bar draws over its own content.
+        .overlay { ghost }
         .task(id: store.boardID) { await store.reload() }
         .task(id: edgeZone) {
             // Cancelled and restarted whenever the finger enters or leaves an edge zone.
@@ -204,7 +226,7 @@ struct BoardScreen: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await store.reload() } }
         }
-        .onChange(of: store.snapshot?.columns.map(\.id)) {
+        .onChange(of: store.snapshot?.columns.map(\.id), initial: true) {
             // Like the web on mobile: start on "Hoy" when the board changes.
             let columns = store.snapshot?.columns ?? []
             let keep = columns.contains { $0.id == columnID } ? columnID
@@ -239,17 +261,16 @@ struct BoardScreen: View {
 
     private var optionsMenu: some View {
         Menu("Opciones", systemImage: "ellipsis") {
-            @Bindable var store = store
-            Picker("Tablero", systemImage: "rectangle.stack", selection: $store.boardID) {
-                ForEach(store.boards) { Text($0.name).tag(Optional($0.id)) }
+            Button("Nuevo tablero", systemImage: "plus") {
+                boardName = ""
+                creatingBoard = true
             }
-            .pickerStyle(.menu)
             Divider()
             Button("Columnas", systemImage: "rectangle.split.3x1") { sheet = .columns }
             Button("Etiquetas", systemImage: "tag") { sheet = .labels }
             Button("Editar perfil", systemImage: "person.crop.circle") { sheet = .profile }
             Divider()
-            Button("Recargar", systemImage: "arrow.clockwise") { Task { await store.reload() } }
+            Button("Recargar", systemImage: "arrow.clockwise") { Task { await store.reload(userInitiated: true) } }
             Button("Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                 store.logout()
             }
@@ -299,15 +320,17 @@ struct BoardScreen: View {
     private var ghost: some View {
         GeometryReader { geometry in
             if let card = drag.card {
-                Text(card.title)
-                    .padding(12)
-                    .frame(maxWidth: 260, alignment: .leading)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                    .shadow(radius: 8)
-                    .position(x: drag.location.x - geometry.frame(in: .global).minX,
-                              y: drag.location.y - geometry.frame(in: .global).minY - 40)
+                let size = drag.frame.size
+                let screen = geometry.frame(in: .global)
+                CardFace(card: card, columnDone: drag.columnDone)
+                    .cardChrome(card)
+                    .frame(width: size.width, height: size.height)
+                    .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
+                    .position(x: drag.location.x - (drag.origin.x - drag.frame.minX) + size.width / 2 - screen.minX,
+                              y: drag.location.y - (drag.origin.y - drag.frame.minY) + size.height / 2 - screen.minY)
             }
         }
+        .ignoresSafeArea()
         .allowsHitTesting(false)
     }
 
@@ -341,20 +364,30 @@ struct BoardScreen: View {
 
     /// The tabs sit still when they fit, and scroll only on boards with many columns.
     private func columnBar(_ columns: [BoardColumn]) -> some View {
-        let tabs = HStack {
+        let tabs = HStack(spacing: 0) {
             ForEach(columns) { column in
-                Button("\(column.name) \(column.tasks.count)") {
+                let selected = column.id == columnID
+                Button {
                     withAnimation { columnID = column.id }
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(column.name).font(Font(Typeface.display(15, .subheadline)))
+                        Text("\(column.tasks.count)").font(Typeface.mono(11, .caption2))
+                    }
+                    .foregroundStyle(selected ? Theme.tabText : Theme.ink2)
+                    .padding(.horizontal, 9)
+                    .frame(minHeight: 34)
+                    .background(selected ? Theme.tabFill : .clear, in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .font(.footnote)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .tint(column.id == columnID ? Color(hex: "#cba6f7") : .gray)
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
                 .id(Optional(column.id))
             }
         }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 2)
         return ViewThatFits(in: .horizontal) {
             tabs
             ScrollViewReader { proxy in
@@ -540,7 +573,28 @@ struct ColumnView: View {
                 if id != nil { withAnimation { proxy.scrollTo("incoming", anchor: .top) } }
             }
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Theme.paper)
+        .overlay {
+            if visible.isEmpty, incoming == nil {
+                Group {
+                    if search.trimmingCharacters(in: .whitespaces).isEmpty {
+                        VStack(spacing: 6) {
+                            Text("Nada por aquí")
+                                .font(Font(Typeface.display(22, .title3)))
+                                .foregroundStyle(Theme.ink)
+                            Text("Lo que escribas abajo se crea aquí.")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.ink2)
+                        }
+                        .multilineTextAlignment(.center)
+                        .padding(32)
+                    } else {
+                        ContentUnavailableView.search(text: search)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        }
         .scrollDisabled(drag.card != nil)
         .onChange(of: drag.location) { updateSlot() }
         .onChange(of: active) { _, active in
@@ -550,35 +604,23 @@ struct ColumnView: View {
         .onChange(of: drag.card?.id) { pull = nil }
         // Room for the floating quick-add, which belongs to the board.
         .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 64) }
-        .refreshable { await store.reload() }
+        .refreshable { await store.reload(userInitiated: true) }
     }
 
-    private static let corner: CGFloat = 10
-
-    private func stripe(_ card: Card) -> Color {
-        card.primaryLabel.map { Color(hex: $0.color) } ?? .clear
-    }
-
-    /// How the carried card will look once dropped: at the top of this column, as a root task.
+    /// How the carried card will look once dropped: the same card, washed out and dashed.
+    /// In another column it lands as a root task; in its own it keeps its place in the tree.
     private func preview(_ card: Card) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(card.title)
-            if let label = card.primaryLabel { Chip(label: label) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(stripe(card).opacity(0.1))
-        .clipShape(RoundedRectangle(cornerRadius: Self.corner))
-        .overlay {
-            RoundedRectangle(cornerRadius: Self.corner)
-                .strokeBorder(Color(hex: "#cba6f7"), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-        }
-        .opacity(0.7)
-        .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 0, trailing: 16))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-        .id("incoming")
+        var landed = card
+        if card.columnId != column.id { landed.parentTaskId = nil }
+        return CardFace(card: landed, columnDone: column.done)
+            .cardChrome(landed, dashed: true)
+            .opacity(0.55)
+            .allowsHitTesting(false)
+            .listRowInsets(EdgeInsets(top: landed.parentTaskId == nil ? 10 : 3,
+                                      leading: landed.parentTaskId == nil ? 16 : 40, bottom: 0, trailing: 16))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .id("incoming")
     }
 
     /// The root task right above `card`, if `card` can become its subtask.
@@ -592,40 +634,10 @@ struct ColumnView: View {
     }
 
     private func row(_ card: Card) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            if card.parentTaskId != nil {
-                Button {
-                    Task { await store.toggle(card) }
-                } label: {
-                    Image(systemName: card.completed ? "checkmark.circle.fill" : "circle")
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(card.completed ? "Marcar pendiente" : "Marcar hecha")
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                    Text(card.title)
-                        .strikethrough(card.completed)
-                        .foregroundStyle(.primary)
-                    HStack {
-                        if card.parentTaskId == nil, let label = card.primaryLabel { Chip(label: label) }
-                        if let due = card.dueDate {
-                            Label(due, systemImage: "calendar").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            // Not a Button: a Button wins over the long press.
-            .onTapGesture {
-                if pull != nil { withAnimation(.snappy) { pull = nil } } else { editing = card }
-            }
-            .accessibilityAddTraits(.isButton)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, card.parentTaskId == nil ? 12 : 10)
-        .background(Color(.secondarySystemGroupedBackground))
-        .overlay(alignment: .leading) { stripe(card).frame(width: 4) }
-        .clipShape(RoundedRectangle(cornerRadius: Self.corner))
+        CardFace(card: card, columnDone: column.done,
+                 onToggle: { Task { await store.toggle(card) } },
+                 onTap: { if pull != nil { withAnimation(.snappy) { pull = nil } } else { editing = card } })
+        .cardChrome(card)
         .offset(x: pullDistance(card))
         // On the card itself: iOS anchors the dialog to the view that presents it.
         .confirmationDialog("¿Eliminar la tarea?",
@@ -659,8 +671,8 @@ struct ColumnView: View {
         let x = pullDistance(card)
         if x != 0 {
             let nest = x > 0 && nestTarget(card) != nil
-            let (title, icon, color): (String, String, Color) = x < 0 ? ("Eliminar", "trash", .red)
-                : nest ? ("Hacer subtarea", "arrow.turn.down.right", .indigo) : ("Nueva subtarea", "plus", .teal)
+            let (title, icon, color): (String, String, Color) = x < 0 ? ("Eliminar", "trash", Theme.deleteFill)
+                : nest ? ("Hacer subtarea", "arrow.turn.down.right", Theme.nestFill) : ("Nueva subtarea", "plus", Theme.addFill)
             Button {
                 run(card, x)
             } label: {
@@ -673,7 +685,7 @@ struct ColumnView: View {
                 .foregroundStyle(.white)
                 .frame(width: max(abs(x) - 6, 0))
                 .frame(maxHeight: .infinity)
-                .background(color, in: RoundedRectangle(cornerRadius: Self.corner))
+                .background(color, in: RoundedRectangle(cornerRadius: CardFace.corner))
                 .clipped()
             }
             .buttonStyle(.plain)
@@ -724,6 +736,8 @@ struct ColumnView: View {
         case .began:
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             drag.origin = point
+            drag.frame = frames.rows[card.id] ?? .zero
+            drag.columnDone = column.done
             drag.held = card
         case .changed:
             let moved = hypot(point.x - drag.origin.x, point.y - drag.origin.y) > 12
@@ -750,7 +764,74 @@ struct ColumnView: View {
     }
 }
 
+/// What a task looks like. The row, the copy under the finger and the drop preview all draw this.
+struct CardFace: View {
+    static let corner: CGFloat = 10
+
+    let card: Card
+    let columnDone: Bool
+    var onToggle: () -> Void = {}
+    var onTap: () -> Void = {}
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            if card.parentTaskId != nil {
+                Button(action: onToggle) {
+                    Image(systemName: card.completed ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(card.completed ? Theme.success : Theme.check)
+                        // 44pt to touch without making the row taller.
+                        .padding(11)
+                        .contentShape(Rectangle())
+                        .padding(-11)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(card.completed ? "Marcar pendiente" : "Marcar hecha")
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(card.title)
+                    .strikethrough(card.completed)
+                    .foregroundStyle(card.completed ? Theme.ink2 : Theme.ink)
+                let label = card.parentTaskId == nil ? card.primaryLabel : nil
+                if label != nil || card.dueDate != nil {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        if let label {
+                            Text(label.name).font(.footnote).foregroundStyle(Theme.ink2)
+                        }
+                        if let due = card.dueDate {
+                            DueDate(value: due, done: card.completed || columnDone)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            // Not a Button: a Button wins over the long press.
+            .onTapGesture(perform: onTap)
+            .accessibilityAddTraits(.isButton)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, card.parentTaskId == nil ? 12 : 10)
+    }
+}
+
 extension View {
+    func cardChrome(_ card: Card, dashed: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: CardFace.corner)
+        return background(card.parentTaskId == nil ? Theme.surface : Theme.surfaceSub)
+            .overlay(alignment: .leading) {
+                (card.primaryLabel.map { Theme.stripe($0.color) } ?? .clear).frame(width: 3)
+            }
+            .clipShape(shape)
+            .overlay {
+                if dashed {
+                    shape.strokeBorder(Theme.select, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                } else {
+                    shape.strokeBorder(Theme.line)
+                }
+            }
+    }
+
     /// Liquid Glass where it exists (iOS 26), a translucent material before that.
     @ViewBuilder func glass(in shape: some Shape) -> some View {
         if #available(iOS 26, *) {
@@ -770,11 +851,14 @@ struct Chip: View {
     let label: Tag
 
     var body: some View {
-        Text(label.name)
-            .font(.caption)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .foregroundStyle(Color(hex: label.color))
-            .background(Color(hex: label.color).opacity(0.18), in: Capsule())
+        HStack(spacing: 6) {
+            Circle()
+                .fill(Theme.stripe(label.color))
+                .frame(width: 9, height: 9)
+                .accessibilityHidden(true)
+            Text(label.name)
+        }
+        .font(.subheadline)
+        .foregroundStyle(Theme.ink)
     }
 }
