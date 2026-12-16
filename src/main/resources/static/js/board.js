@@ -2181,25 +2181,64 @@ function bindMobileColumnScrollGate() {
 /* ── Live sync: reload when another client (e.g. the iOS app) changes the board ── */
 const BOARD_SYNC_INTERVAL_MS = 5000;
 
+// Baseline is the board as this page shows it. Our own writes move it; anything else triggers a reload.
 let boardSyncBaseline = null;
+let boardSyncStale = false;
+let boardSyncGeneration = 0;
+let boardWritesInFlight = 0;
+let boardWriteQueue = Promise.resolve();
+
+async function fetchBoardSnapshot() {
+  try {
+    const response = await fetch(`/api/boards/${window.KANDO.activeBoardId}`, { headers: { Accept: 'application/json' } });
+    return response.ok ? await response.text() : null;
+  } catch (e) {
+    return null; // offline or logged out
+  }
+}
+
+// Writes run one at a time, between two snapshots: the one before catches what another client
+// changed since the last poll, the one after becomes the new baseline.
+function withBoardSync(send) {
+  boardWritesInFlight++;
+  boardSyncGeneration++;
+  const run = boardWriteQueue.then(async () => {
+    const before = await fetchBoardSnapshot();
+    if (before !== null && boardSyncBaseline !== null && before !== boardSyncBaseline) {
+      boardSyncStale = true;
+    }
+    try {
+      return await send();
+    } finally {
+      const after = await fetchBoardSnapshot();
+      if (after !== null) {
+        boardSyncBaseline = after;
+      }
+      boardWritesInFlight--;
+      boardSyncGeneration++;
+    }
+  });
+  boardWriteQueue = run.catch(() => {});
+  return run;
+}
 
 function startBoardSync() {
   const poll = async () => {
-    if (document.hidden) {
+    if (document.hidden || boardWritesInFlight > 0) {
       return;
     }
-    try {
-      const response = await fetch(`/api/boards/${window.KANDO.activeBoardId}`, { headers: { Accept: 'application/json' } });
-      if (!response.ok) {
-        return;
-      }
-      const snapshot = await response.text();
-      if (boardSyncBaseline === null) {
-        boardSyncBaseline = snapshot;
-      } else if (snapshot !== boardSyncBaseline && isSafeToSyncReload()) {
-        reloadPreservingScroll();
-      }
-    } catch (e) { /* offline or logged out: try again next tick */ }
+    const generation = boardSyncGeneration;
+    const snapshot = await fetchBoardSnapshot();
+    if (snapshot === null || generation !== boardSyncGeneration) {
+      return;
+    }
+    if (boardSyncBaseline === null) {
+      boardSyncBaseline = snapshot;
+    }
+    boardSyncStale = boardSyncStale || snapshot !== boardSyncBaseline;
+    if (boardSyncStale && isSafeToSyncReload()) {
+      reloadPreservingScroll();
+    }
   };
   window.setInterval(poll, BOARD_SYNC_INTERVAL_MS);
   document.addEventListener('visibilitychange', poll);
@@ -3744,13 +3783,9 @@ function api(method, url, body) {
     options.body = JSON.stringify(body);
   }
 
-  return fetch(url, options).then(async response => {
+  const send = () => fetch(url, options).then(async response => {
     if (!response.ok) {
       return Promise.reject(response);
-    }
-
-    if (method !== 'GET') {
-      boardSyncBaseline = null;
     }
 
     if (response.status === 204) {
@@ -3766,6 +3801,8 @@ function api(method, url, body) {
     const text = await response.text();
     return text.trim() ? JSON.parse(text) : null;
   });
+
+  return method === 'GET' ? send() : withBoardSync(send);
 }
 
 /* ── Profile dropdown ────────────────────────────────────────────────────── */
