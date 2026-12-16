@@ -25,13 +25,16 @@ struct CardEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("Título", text: $card.title, axis: .vertical)
-                TextField("Notas", text: Binding(get: { card.notes ?? "" }, set: { card.notes = $0 }), axis: .vertical)
-                    .lineLimit(4...12)
-                Toggle("Fecha límite", isOn: $hasDue)
-                if hasDue {
-                    DatePicker("Fecha", selection: $due, displayedComponents: .date)
+                Section {
+                    TextField("Título", text: $card.title, axis: .vertical)
+                    TextField("Notas", text: Binding(get: { card.notes ?? "" }, set: { card.notes = $0 }), axis: .vertical)
+                        .lineLimit(4...12)
+                    Toggle("Fecha límite", isOn: $hasDue)
+                    if hasDue {
+                        DatePicker("Fecha", selection: $due, displayedComponents: .date)
+                    }
                 }
+                .listRowBackground(Theme.surface)
                 Section {
                     Picker("Etiqueta", selection: $labelID) {
                         Text("Sin etiqueta").tag(Int?.none)
@@ -44,7 +47,9 @@ struct CardEditor: View {
                     if card.parentTaskId != nil { Text("Una subtarea hereda etiqueta y columna de su tarea padre.") }
                 }
                 .disabled(card.parentTaskId != nil)
+                .listRowBackground(Theme.surface)
             }
+            .paperBackground()
             .navigationTitle("Tarea")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

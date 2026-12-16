@@ -28,8 +28,11 @@ struct ColumnsSettings: View {
                     ids.move(fromOffsets: from, toOffset: to)
                     Task { await store.perform { try await $0.reorderColumns(ids) } }
                 }
+                .listRowBackground(Theme.surface)
                 Button("Nueva columna", systemImage: "plus") { name = ""; creating = true }
+                    .listRowBackground(Theme.surface)
             }
+            .paperBackground()
             .navigationTitle("Columnas")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -83,6 +86,7 @@ struct LabelsSettings: View {
                     } label: {
                         Chip(label: label)
                     }
+                    .listRowBackground(Theme.surface)
                     .swipeActions(allowsFullSwipe: false) {
                         Button("Eliminar", systemImage: "trash") { doomed = label }.tint(.red)
                     }
@@ -92,7 +96,9 @@ struct LabelsSettings: View {
                 } label: {
                     Label("Nueva etiqueta", systemImage: "plus")
                 }
+                .listRowBackground(Theme.surface)
             }
+            .paperBackground()
             .navigationTitle("Etiquetas")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -123,22 +129,32 @@ struct LabelEditor: View {
 
     var body: some View {
         Form {
-            TextField("Nombre", text: $name)
+            TextField("Nombre", text: $name).listRowBackground(Theme.surface)
             Section("Color") {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 16) {
                     ForEach(Self.palette, id: \.self) { hex in
-                        Circle()
-                            .fill(Color(hex: hex))
-                            .frame(width: 36, height: 36)
-                            .overlay {
-                                if hex == color.lowercased() { Image(systemName: "checkmark").foregroundStyle(.black) }
-                            }
-                            .onTapGesture { color = hex }
+                        Button {
+                            color = hex
+                        } label: {
+                            Circle()
+                                .fill(Color(hex: hex))
+                                .frame(width: 36, height: 36)
+                                .overlay {
+                                    if hex == color.lowercased() { Image(systemName: "checkmark").foregroundStyle(.black) }
+                                }
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Color \((Self.palette.firstIndex(of: hex) ?? 0) + 1) de \(Self.palette.count)")
+                        .accessibilityAddTraits(hex == color.lowercased() ? .isSelected : [])
                     }
                 }
                 .padding(.vertical, 6)
             }
+            .listRowBackground(Theme.surface)
         }
+        .paperBackground()
         .navigationTitle(label == nil ? "Nueva etiqueta" : "Editar etiqueta")
         .toolbar {
             Button("Guardar") {
@@ -186,6 +202,7 @@ struct ProfileSettings: View {
                     TextField("Correo", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never)
                     TextField("Usuario", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
+                .listRowBackground(Theme.surface)
                 Section {
                     SecureField("Nueva contraseña", text: $password).textContentType(.newPassword)
                     SecureField("Repítela", text: $repeated).textContentType(.newPassword)
@@ -194,7 +211,9 @@ struct ProfileSettings: View {
                 } footer: {
                     Text(password == repeated ? "Déjala en blanco para no cambiarla." : "Las contraseñas no coinciden.")
                 }
+                .listRowBackground(Theme.surface)
             }
+            .paperBackground()
             .disabled(!loaded)
             .navigationTitle("Editar perfil")
             .navigationBarTitleDisplayMode(.inline)

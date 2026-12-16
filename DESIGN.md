@@ -90,7 +90,7 @@ Tarjetas 8px, controles 10px, popovers 12px, modales 14px. La franja de etiqueta
 
 ## Components
 
-Los tokens y todos los componentes viven en `src/main/resources/static/css/main.css`, una sola capa.
+Web: tokens y componentes en `src/main/resources/static/css/main.css`, una sola capa. iOS: los mismos tokens en `ios/Kando/Theme.swift`, resueltos según la apariencia del sistema; los controles son los nativos y el cuerpo de texto es SF. Un cambio de color se hace en los dos sitios.
 
 ## Do's and Don'ts
 

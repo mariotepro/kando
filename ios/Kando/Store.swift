@@ -5,8 +5,17 @@ import Observation
 final class Store {
     private(set) var api: API?
     private(set) var boards: [Board] = []
-    private(set) var snapshot: Snapshot?
-    var boardID: Int? { didSet { UserDefaults.standard.set(boardID, forKey: "boardID") } }
+    private(set) var snapshot: Snapshot? {
+        didSet { if let snapshot { cache[snapshot.board.id] = snapshot } }
+    }
+    /// Last known state of each board, so switching to one shows it at once while it refreshes.
+    @ObservationIgnored private var cache: [Int: Snapshot] = [:]
+    var boardID: Int? {
+        didSet {
+            UserDefaults.standard.set(boardID, forKey: "boardID")
+            if boardID != oldValue { snapshot = boardID.flatMap(cached) }
+        }
+    }
     var error: String?
     /// Bumped by every optimistic change, so a reload that started earlier cannot undo it on screen.
     private var generation = 0
@@ -18,7 +27,34 @@ final class Store {
         if let server = defaults.string(forKey: "server"), let url = URL(string: server),
            let user = defaults.string(forKey: "user"), let password = Keychain.load() {
             api = API(base: url, user: user, password: password)
+            snapshot = boardID.flatMap(cached)
         }
+    }
+
+    private static let cacheFolder = URL.cachesDirectory.appending(path: "boards")
+
+    private static func cacheFile(_ id: Int) -> URL { cacheFolder.appending(path: "\(id).json") }
+
+    private func cached(_ id: Int) -> Snapshot? {
+        if let hit = cache[id] { return hit }
+        guard let data = try? Data(contentsOf: Self.cacheFile(id)) else { return nil }
+        return try? JSONDecoder().decode(Snapshot.self, from: data)
+    }
+
+    private func clearCache() {
+        cache = [:]
+        try? FileManager.default.removeItem(at: Self.cacheFolder)
+    }
+
+    private func fetchBoard(_ id: Int, _ api: API) async throws -> Snapshot {
+        let data = try await api.send("GET", "api/boards/\(id)")
+        let board = try JSONDecoder().decode(Snapshot.self, from: data)
+        // A logout while the request was in flight must not leave the board on disk.
+        if self.api != nil {
+            try? FileManager.default.createDirectory(at: Self.cacheFolder, withIntermediateDirectories: true)
+            try? data.write(to: Self.cacheFile(id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+        return board
     }
 
     func login(server: String, user: String, password: String) async {
@@ -34,6 +70,7 @@ final class Store {
             UserDefaults.standard.set(address, forKey: "server")
             UserDefaults.standard.set(user, forKey: "user")
             Keychain.save(password)
+            clearCache()
             api = candidate
         } catch {
             self.error = error.localizedDescription
@@ -45,25 +82,41 @@ final class Store {
         api = nil
         boards = []
         snapshot = nil
+        clearCache()
     }
 
-    /// `quiet` is for the background refresh: a failed poll must not pop an alert every few seconds.
+    /// `quiet` is for the background poll: it never alerts. Other automatic refreshes (opening the app,
+    /// coming back to it, switching board) keep quiet about network failures while there is a board
+    /// to show, since the poll will retry. A refresh the user asked for always says what happened.
     /// Values are only assigned when they changed, so an unchanged board never re-renders.
-    func reload(quiet: Bool = false) async {
+    func reload(quiet: Bool = false, userInitiated: Bool = false) async {
         guard let api, pending == 0 else { return }
         let started = generation
+        let id = boardID
         do {
-            let fresh: [Board] = try await api.get("api/boards")
+            // Both at once: the board on screen should not wait for the list.
+            async let list: [Board] = api.get("api/boards")
+            if let id {
+                do {
+                    let board = try await fetchBoard(id, api)
+                    if id == boardID, board != snapshot, started == generation, pending == 0 { snapshot = board }
+                } catch let failure as APIError where failure.status != 401 {
+                    // If the board was deleted elsewhere, the list below picks another one.
+                    if try await list.contains(where: { $0.id == id }) { throw failure }
+                }
+            }
+            let fresh = try await list
             if fresh != boards { boards = fresh }
             if !fresh.contains(where: { $0.id == boardID }) { boardID = fresh.first?.id }
-            if let boardID {
-                let board: Snapshot = try await api.get("api/boards/\(boardID)")
-                if board != snapshot, started == generation, pending == 0 { snapshot = board }
+            // Boards never opened on this phone, so their first visit is instant too.
+            for board in fresh where board.id != boardID && cached(board.id) == nil {
+                if let other = try? await fetchBoard(board.id, api) { cache[board.id] = other }
             }
         } catch is CancellationError {
         } catch let error as URLError where error.code == .cancelled {
         } catch {
-            if !quiet { self.error = error.localizedDescription }
+            let willRetry = error is URLError && snapshot != nil
+            if userInitiated || (!quiet && !willRetry) { self.error = error.localizedDescription }
         }
     }
 
