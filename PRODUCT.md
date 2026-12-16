@@ -14,18 +14,18 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
 
 ## Diseño visual
 
-- **Tema**: Catppuccin Mocha (paleta oscura)
-  - Base `#1e1e2e`, Mantle `#181825`, Surface0 `#313244`
-  - Texto `#cdd6f4`, muted `#6c7086`
-  - Primario (acento): Mauve `#cba6f7` → botones, focus rings
-  - Secundario: Teal `#94e2d5` → subtareas, drop-target
-  - Danger: Red `#f38ba8`, Success Green `#a6e3a1`
-- **Fuentes**: Inter (body/UI) + DM Sans (títulos de columna, modal, logo)
-- **Estilo de botones navbar**: cuadrados (border-radius 4px), font-size 14px — inspirado en Atlassian
-- **Botones y acciones**: todos los botones comparten la misma base visual que `+ Crear`; las etiquetas/chips mantienen ese lenguaje, pero un punto más compactas
-- **Tarjetas**: esquinas redondeadas (18px), gradiente sutil sobre Surface0, sin sombra agresiva
-- **Entradas rápidas**: "Nueva tarea" y "Nueva etiqueta" son filas compactas, sin caja pesada; al interactuar aparece el subrayado/acento
-- **Columnas**: fondo Mantle/Base, bordes Mauve tenue
+Referencia completa en `DESIGN.md`.
+
+- **Temas**: Claro, Oscuro o Auto (sigue al sistema), desde el menú de perfil; se guarda en `localStorage` (`kando_theme`)
+  - Claro, estética de papel: fondo `#f4f6f8`, tarjetas `#ffffff` con línea `#dfe3e9`, tinta `#0e1116`; acción principal en tinta, azul `#126ed3` para foco, selección y arrastre
+  - Oscuro, neutros de Jira: fondo `#1d2125`, tarjetas `#282e33`, texto `#c7d1db`; acción principal y foco en azul `#579dff`, selección y arrastre en morado `#9f8fef`
+- **Fuentes**: Sentient (nombre del tablero, columnas, títulos de modal) + Inter (UI y tareas) + Space Mono (fechas y contadores), servidas por la propia app desde `static/css/fonts/`
+- **Estructura**: el nombre del tablero va arriba a la izquierda y es el selector de tableros; búsqueda, filtro, `+ Crear` y perfil van en un dock flotante abajo
+- **Tarjetas**: radio 8px, franja recta de 3px con el color de la etiqueta a la izquierda, nombre de la etiqueta como texto
+- **Columnas**: sin caja; título y número de tareas
+- **Fechas**: en rojo si han vencido, en ámbar si vencen hoy
+- **UI optimista**: crear tarea o subtarea, mover, marcar y borrar se ven al instante; la API va detrás y, si falla, se deshace y se avisa
+- **Móvil**: dock a lo ancho abajo, filtros en un panel sobre el dock, modales como hoja inferior
 
 ---
 
@@ -34,7 +34,7 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
 ### Múltiples tableros
 
 - Cada usuario puede crear tantos tableros como quiera; cada uno tiene su propio conjunto de columnas y tareas
-- **Selector en la navbar** (arriba a la derecha): botón con el nombre del tablero activo; al abrirlo lista todos los tableros del usuario y resalta el activo
+- **Selector en el título** (arriba a la izquierda): el propio nombre del tablero activo es un botón; al abrirlo lista todos los tableros del usuario y resalta el activo
 - **Crear tablero**: opción "+ Nuevo tablero" al final del selector, abre el modal genérico de texto (el mismo que renombrar columna) para pedir el nombre y navega al tablero recién creado **directamente en modo "Editar columnas"** (vía `?editColumns=1`, que se limpia de la URL nada más consumirse) para poder ajustar las 4 columnas de serie antes de nada; se sale con el botón "✓ Listo" de siempre
 - **Renombrar tablero**: icono de lápiz que aparece al pasar el ratón sobre cada fila del selector (hover-reveal, mismo lenguaje visual que renombrar columna); abre el mismo modal genérico precargado con el nombre actual
 - Cambiar de tablero navega a `/board?boardId=X` (enlace normal, sin JavaScript de por medio); sin parámetro se muestra el primer tablero del usuario
@@ -50,7 +50,7 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
 - Columnas iniciales por defecto: Hoy, Planificado, En espera, Hecho
 - Modo "Editar columnas" separado del modo normal para proteger la edición accidental
 - **Ancho de columna ajustable**: en modo edición aparece un asa en el borde derecho de cada columna; arrastrando con el ratón se redimensiona (mínimo 220px, máximo 640px). El ancho se guarda por columna en `localStorage` (no es dato de servidor, es preferencia visual local, igual que los colores de etiqueta personalizados)
-- Botón global **"Restablecer anchos"** en la navbar (solo visible en modo edición, junto a "✓ Listo") que borra los anchos guardados y devuelve todas las columnas a su ancho por defecto
+- Botón global **"Restablecer anchos"** en el dock (solo visible en modo edición en escritorio, junto a "✓ Listo") que borra los anchos guardados y devuelve todas las columnas a su ancho por defecto
 
 ### Tareas
 
@@ -232,7 +232,7 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
 ### App iOS
 
 - App nativa SwiftUI en `ios/`, contra el servidor Kando. Se entra con la dirección del servidor, usuario y contraseña (HTTP Basic sobre `/api/**`; la contraseña se guarda en el llavero). Fuera de la red local el servidor necesita HTTPS
-- Tableros (selector), columnas en páginas deslizables, arranque en `Hoy` si tiene tareas
+- Tableros: el nombre del tablero, en el título, es el selector; "Nuevo tablero" está en el menú `···` y al crearlo se abre. Columnas en páginas deslizables, arranque en `Hoy` si tiene tareas
 - Tareas: alta rápida con `#etiqueta` o selector (cajetín fijo abajo del todo; la tarea nueva entra arriba de la columna), edición (título, notas, fecha límite, etiqueta, columna), borrar con confirmación
 - **Menú y arrastre de tareas** (tareas y subtareas): mantener pulsada una tarjeta y soltar sin moverla abre el menú nativo de iOS con Editar, Añadir subtarea (solo tareas raíz), Mover a (submenú con las demás columnas) y Eliminar (con confirmación). Si se mueve el dedo sin soltar, la tarjeta se arrastra como copia flotante; cerca del borde izquierdo o derecho cambia de columna cada 0,7 s. Soltada en otra columna queda arriba (una subtarea pasa a tarea raíz); soltada en la suya se reordena, las raíces entre raíces y las subtareas entre sus hermanas
   - Gesto con `UILongPressGestureRecognizer` (`UIGestureRecognizerRepresentable`): un gesto de SwiftUI sobre las filas bloqueaba el scroll vertical, y el drag & drop del sistema se cancelaba al cambiar de página
@@ -244,7 +244,7 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
 - **Marcar subtareas y eliminar**: el check cambia y la tarjeta borrada desaparece al momento; la API se llama después. Las subtareas de una tarea borrada pasan a raíz, como en el servidor
 - **Aspecto**: cada tarea y subtarea es una tarjeta separada con una franja del color de su etiqueta a la izquierda, las subtareas indentadas y pegadas a su tarea. `List` en estilo `.plain`: la agrupada impone esquinas muy redondas y en iOS 27 pierde un margen lateral en la primera y la última columna. La pestaña de la columna activa se centra, también la primera y la última
 - **Buscar**: lupa arriba a la izquierda, que abre un campo por título, notas o etiqueta; si coincide una subtarea se muestra también su tarea padre
-- **Opciones** (menú `···`): cambiar de tablero, columnas (crear, renombrar, reordenar, eliminar avisando de que se borran sus tareas), etiquetas (crear, renombrar, color, eliminar), editar perfil (nombre, correo, usuario, contraseña), recargar y cerrar sesión
+- **Opciones** (menú `···`): nuevo tablero, columnas (crear, renombrar, reordenar, eliminar avisando de que se borran sus tareas), etiquetas (crear, renombrar, color, eliminar), editar perfil (nombre, correo, usuario, contraseña), recargar y cerrar sesión
 - Subtareas: crear (swipe o menú de la tarjeta) y marcar como hechas
 - Se refresca al volver a primer plano, tirando hacia abajo y **cada 5 s en segundo plano silencioso**, así que los cambios hechos en la web aparecen solos
 - Solo en la web: crear/renombrar/borrar tableros, historial, exportación, ordenar, reordenar tareas arrastrando dentro de una columna y colapso de tareas antiguas hechas
@@ -272,7 +272,7 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
 | Solo 1 nivel de subtareas | Evita complejidad de árbol; kanban es plano por naturaleza |
 | Subtarea debe tener misma etiqueta que padre | Coherencia de contexto; permite filtrar padres disponibles |
 | Edición inline sin botón guardar | UX más rápida; guardar en blur/Enter es el patrón esperado |
-| 20 colores predefinidos (Catppuccin Mocha) | Coherencia visual con el tema |
+| 20 colores predefinidos | Paleta pastel heredada del tema anterior; en la franja se oscurecen para leerse sobre blanco |
 | Botones navbar estilo Atlassian | Petición explícita del usuario; más cuadrados, tipografía 14px |
 | Papelera en tarjeta (hover) | Acción destructiva; hover-reveal protege contra clics accidentales |
 | Botón `+` en tarjeta | Flujo rápido para crear subtareas inline, sin interrumpir el tablero con otro modal |
@@ -302,7 +302,7 @@ Aplicación de tablero Kanban personal. Una sola persona la usa (hay login pero 
 ### Frontend
 - `board.html` + `board.js`: tablero principal con quick add, filtros combinados (título + etiqueta), pickers compactos, subtareas inline, checklist de completado de subtareas, drag-and-drop e historial visual de creación/movimientos; modal "Acerca de" con versión y build; modal de input propio (sin `prompt()` nativo), modal de confirmación propio (sin `confirm()` nativo, `showConfirmModal(title, message)`) y modal de aviso propio (sin `alert()` nativo, `showAlertModal(message, title)`) — usados en todas las confirmaciones/avisos del tablero. Regla del proyecto: nunca `confirm()`/`alert()`/`prompt()` nativos, ver CLAUDE.md
 - `labels.html` + `labels.js`: gestión de etiquetas, rediseñada con edición inline y creación compacta; incluye su propia copia mínima de `showConfirmModal`/`showAlertModal` (página standalone, no comparte JS con `board.js`) para no depender de diálogos nativos
-- `main.css`: única hoja de estilos; sección "Board refresh" (a partir de línea ~511) contiene la paleta activa Catppuccin Mocha
+- `main.css`: única hoja de estilos, una sola capa; tokens en `:root` al principio
 - `favicon.svg`: favicon SVG con el logo `◈` en color primario
 
 ### CI/CD

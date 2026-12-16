@@ -49,10 +49,7 @@ const SORT_DIRECTION_NONE = 'none';
 const SORT_DIRECTION_ASC = 'asc';
 const SORT_DIRECTION_DESC = 'desc';
 const COLUMN_SORT_STORAGE_KEY = 'kando_column_sort_directions';
-const THEME_STORAGE_KEY = 'kando_theme';
 const SCROLL_STORAGE_KEY = 'kando_board_scroll';
-const THEME_LIGHT = 'light';
-const THEME_DARK = 'dark';
 const HISTORY_EVENT_CREATED = 'CREATED';
 let boardSearchTerm = '';
 let boardFilterLabelId = null;
@@ -73,13 +70,12 @@ document.addEventListener('DOMContentLoaded', () => {
   bindMobileColumnScrollGate();
   bindProfileDropdown();
   bindBoardSwitcher();
-  bindThemeToggle();
+  bindColumnCounts();
   applyStoredColumnWidths();
   document.querySelectorAll('.column-resize-handle').forEach(bindColumnResizeHandle);
   const restoredBoardScroll = restoreBoardScroll();
   focusInitialMobileColumn(restoredBoardScroll);
   initStaleDoneCollapse();
-  reopenInlineSubtaskComposer();
   startBoardSync();
 
   document.getElementById('btnCreateTask').addEventListener('click', openCreateModal);
@@ -107,42 +103,15 @@ function openEditColumnsIfRequested() {
   toggleEditMode();
 }
 
-function currentTheme() {
-  return document.documentElement.dataset.theme === THEME_LIGHT ? THEME_LIGHT : THEME_DARK;
-}
-
-function syncThemeToggle() {
-  document.querySelectorAll('.theme-toggle-btn').forEach(button => {
-    const isActive = button.dataset.themeValue === currentTheme();
-    button.classList.toggle('is-active', isActive);
-    button.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+function bindColumnCounts() {
+  const board = document.getElementById('board');
+  const sync = () => board.querySelectorAll('.column').forEach(col => {
+    const count = String(col.querySelectorAll('.task-card:not(.task-card-subtask)').length);
+    const header = col.querySelector('.column-header-main');
+    if (header.dataset.count !== count) header.dataset.count = count;
   });
-}
-
-function applyTheme(theme) {
-  const nextTheme = theme === THEME_LIGHT ? THEME_LIGHT : THEME_DARK;
-  document.documentElement.dataset.theme = nextTheme;
-
-  try {
-    localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
-  } catch (error) {
-    // Ignore storage issues and keep the theme applied for the current session.
-  }
-
-  syncThemeToggle();
-}
-
-function bindThemeToggle() {
-  const buttons = document.querySelectorAll('.theme-toggle-btn');
-  if (!buttons.length) {
-    return;
-  }
-
-  syncThemeToggle();
-
-  buttons.forEach(button => {
-    button.addEventListener('click', () => applyTheme(button.dataset.themeValue));
-  });
+  sync();
+  new MutationObserver(sync).observe(board, { childList: true, subtree: true });
 }
 
 function syncBoardCentering() {
@@ -630,9 +599,6 @@ function syncTaskCardMeta(card) {
     }
 
     labelChip.textContent = label.name;
-    labelChip.style.background = `${label.color}2b`;
-    labelChip.style.color = label.color;
-    labelChip.style.borderColor = `${label.color}40`;
   } else if (labelChip) {
     labelChip.remove();
   }
@@ -1548,7 +1514,19 @@ function applyBoardFilters() {
     });
   });
 
+  const filtering = Boolean(boardSearchTerm || boardFilterLabelId);
+  const anyVisible = [...document.querySelectorAll('.task-card[data-task-id]')]
+    .some(card => card.style.display !== 'none');
+  document.getElementById('boardNoResults').hidden = !filtering || anyVisible;
+
   syncBoardCentering();
+}
+
+function clearBoardFilters() {
+  const search = document.getElementById('boardSearchInput');
+  search.value = '';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  document.querySelector('#boardLabelFilter .board-filter-chip-remove')?.click();
 }
 
 /* ── Quick add ────────────────────────────────────────────────────────────── */
@@ -1653,15 +1631,19 @@ function submitQuickAddTask(input, title, colId, labelId) {
   if (labelId) {
     body.labelId = labelId;
   }
+
+  const pending = insertPendingTaskCard(input, title);
+  input.value = '';
+  hideLabelSuggest();
+
   api('POST', '/api/tasks/quick', body)
     .then(task => {
+      pending?.remove();
       insertNewTaskCard(task, colId);
       clearColumnSortState(colId);
-      input.value = '';
-      hideLabelSuggest();
-      input.focus();
     })
     .catch(async error => {
+      pending?.remove();
       if (!labelId && error.status === 404 && QUICK_LABEL_PATTERN.test(title)) {
         const newLabelId = await promptCreateMissingLabel(title, window.KANDO.activeBoardId);
         if (newLabelId) {
@@ -1669,8 +1651,40 @@ function submitQuickAddTask(input, title, colId, labelId) {
           return;
         }
       }
+      if (!input.value) {
+        input.value = title;
+      }
       setQuickAddState(input, await extractApiErrorMessage(error, 'No he podido crear la tarea.'));
     });
+}
+
+// Placeholder shown while the POST is in flight. No data-task-id: it cannot be dragged, opened or deleted.
+function insertPendingTaskCard(input, title) {
+  const anchor = input.closest('.quick-add-card');
+  if (!anchor) {
+    return null;
+  }
+
+  const card = document.createElement('div');
+  card.className = 'task-card task-card-pending';
+  const text = document.createElement('span');
+  text.className = 'task-title';
+  text.textContent = normalizeQuickAddTitle(title);
+  card.appendChild(text);
+
+  const typed = title.match(QUICK_LABEL_PATTERN)?.[1]?.toLowerCase();
+  const label = (window.KANDO.labels || []).find(item => item.name.toLowerCase() === typed);
+  if (label) {
+    card.style.setProperty('--stripe', label.color);
+  }
+
+  if (anchor.dataset.parentTaskId) {
+    card.classList.add('task-card-subtask');
+    anchor.before(card);
+  } else {
+    anchor.after(card);
+  }
+  return card;
 }
 
 function insertNewTaskCard(task, colId) {
@@ -1698,7 +1712,7 @@ function buildTaskCardElement(task) {
   if (task.parentTaskId) card.dataset.parentTaskId = task.parentTaskId;
   if (task.primaryLabel) card.dataset.labelId = task.primaryLabel.id;
   card.dataset.completed = String(Boolean(task.completed));
-  if (task.accentColor) card.style.borderLeft = `4px solid ${task.accentColor}`;
+  if (task.accentColor) card.style.setProperty('--stripe', task.accentColor);
 
   const main = document.createElement('div');
   main.className = 'task-main';
@@ -1763,6 +1777,10 @@ function quickAddSubtaskFromInput(input) {
 }
 
 function submitQuickAddSubtask(input, title, normalizedTitle, columnId, parentTaskId, labelId) {
+  const pending = insertPendingTaskCard(input, title);
+  input.value = '';
+  input.focus();
+
   api('POST', '/api/tasks/quick', { title, columnId, labelId })
     .then(task => api('PUT', `/api/tasks/${task.id}`, {
       title: normalizedTitle,
@@ -1772,11 +1790,12 @@ function submitQuickAddSubtask(input, title, normalizedTitle, columnId, parentTa
       columnId,
       parentTaskId
     }))
-    .then(() => {
-      sessionStorage.setItem(REOPEN_SUBTASK_KEY, String(parentTaskId));
-      reloadPreservingScroll();
+    .then(task => {
+      pending?.remove();
+      insertNewSubtaskCard(task, parentTaskId);
     })
     .catch(async error => {
+      pending?.remove();
       if (!labelId && error.status === 404) {
         const newLabelId = await promptCreateMissingLabel(title, window.KANDO.activeBoardId);
         if (newLabelId) {
@@ -1784,23 +1803,11 @@ function submitQuickAddSubtask(input, title, normalizedTitle, columnId, parentTa
           return;
         }
       }
+      if (!input.value) {
+        input.value = title;
+      }
       setQuickAddState(input, await extractApiErrorMessage(error, 'No he podido crear la subtarea.'));
     });
-}
-
-// The board reloads after creating a subtask; reopen the composer so several can be typed in a row.
-const REOPEN_SUBTASK_KEY = 'kando.reopenSubtaskComposer';
-
-function reopenInlineSubtaskComposer() {
-  const parentTaskId = sessionStorage.getItem(REOPEN_SUBTASK_KEY);
-  if (!parentTaskId) {
-    return;
-  }
-  sessionStorage.removeItem(REOPEN_SUBTASK_KEY);
-  const button = document.querySelector(`.task-add-subtask[data-task-id="${parentTaskId}"]`);
-  if (button) {
-    openInlineSubtaskComposer(button);
-  }
 }
 
 function openInlineSubtaskComposer(button) {
@@ -2174,8 +2181,9 @@ function bindMobileColumnScrollGate() {
 /* ── Live sync: reload when another client (e.g. the iOS app) changes the board ── */
 const BOARD_SYNC_INTERVAL_MS = 5000;
 
+let boardSyncBaseline = null;
+
 function startBoardSync() {
-  let baseline = null;
   const poll = async () => {
     if (document.hidden) {
       return;
@@ -2186,9 +2194,9 @@ function startBoardSync() {
         return;
       }
       const snapshot = await response.text();
-      if (baseline === null) {
-        baseline = snapshot;
-      } else if (snapshot !== baseline && isSafeToSyncReload()) {
+      if (boardSyncBaseline === null) {
+        boardSyncBaseline = snapshot;
+      } else if (snapshot !== boardSyncBaseline && isSafeToSyncReload()) {
         reloadPreservingScroll();
       }
     } catch (e) { /* offline or logged out: try again next tick */ }
@@ -2204,7 +2212,7 @@ function isSafeToSyncReload() {
     && document.activeElement.value;
   const modalOpen = [...document.querySelectorAll('.modal-overlay')]
     .some(modal => modal.style.display && modal.style.display !== 'none');
-  const dragging = document.querySelector('.sortable-chosen, .sortable-fallback');
+  const dragging = document.querySelector('.sortable-chosen, .sortable-fallback, .task-card-pending');
   const composing = document.querySelector('.quick-add-card[data-parent-task-id]');
   return !typing && !modalOpen && !dragging && !composing && !document.querySelector('.board-edit-mode');
 }
@@ -2609,18 +2617,28 @@ function confirmDeleteTask() {
   }
 
   const taskId = pendingDeleteTaskId;
-  const confirmButton = document.getElementById('deleteTaskConfirmButton');
-  if (confirmButton) {
-    confirmButton.disabled = true;
-    confirmButton.textContent = 'Eliminando...';
+  const card = document.querySelector(`.task-card[data-task-id="${taskId}"]`);
+  const hadSubtasks = card ? getDirectSubtaskElements(card).length > 0 : true;
+  closeDeleteTaskModal();
+  if (document.getElementById('taskModal').style.display !== 'none') {
+    closeModal();
+  }
+  if (card) {
+    card.hidden = true;
   }
 
   api('DELETE', `/api/tasks/${taskId}`)
-    .then(() => reloadPreservingScroll())
+    .then(() => {
+      // Deleting a parent promotes its subtasks server-side; let the server render that.
+      if (hadSubtasks) {
+        reloadPreservingScroll();
+      } else {
+        card.remove();
+      }
+    })
     .catch(async error => {
-      if (confirmButton) {
-        confirmButton.disabled = false;
-        confirmButton.textContent = 'Eliminar tarea';
+      if (card) {
+        card.hidden = false;
       }
       showAlertModal(await extractApiErrorMessage(error, 'No he podido eliminar la tarea.'));
     });
@@ -3344,12 +3362,14 @@ function highlightRequiredLabelPicker() {
 }
 
 function updateTaskCompletion(taskId, completed, options = {}) {
+  syncTaskCompletionState(taskId, completed, options);
   return api('PUT', `/api/tasks/${taskId}/completion`, { completed })
     .then(task => {
       syncTaskCompletionState(taskId, task?.completed ?? completed, options);
       return task;
     })
     .catch(async error => {
+      syncTaskCompletionState(taskId, !completed, options);
       if (!options.silent) {
         showAlertModal(await extractApiErrorMessage(error, 'No he podido actualizar la subtarea.'));
       }
@@ -3729,6 +3749,10 @@ function api(method, url, body) {
       return Promise.reject(response);
     }
 
+    if (method !== 'GET') {
+      boardSyncBaseline = null;
+    }
+
     if (response.status === 204) {
       return null;
     }
@@ -3891,7 +3915,7 @@ function buildLabelRow(lbl) {
   colorBtn.title = 'Cambiar color';
 
   const nameInput = document.createElement('input');
-  nameInput.className = 'label-name-input'; nameInput.value = lbl.name;
+  nameInput.className = 'label-name-input'; nameInput.value = lbl.name; nameInput.setAttribute('aria-label', 'Nombre de la etiqueta');
   nameInput.maxLength = 64; nameInput.dataset.saved = lbl.name;
 
   const deleteBtn = document.createElement('button');
